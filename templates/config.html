@@ -257,9 +257,9 @@
             <p style="margin:0 0 0.75rem 0; color:var(--text-dim); font-size:0.82rem;">
                 An MCPO proxy bridges the internal MCP SSE server to an OpenAPI-compatible
                 REST API for OpenWebUI. Card search tools (<code>semantic_search</code>,
-                <code>keyword_search</code>, <code>get_card</code>) are exposed as POST endpoints.
-                Started alongside the Flask app by <code>run.sh</code> (native) or
-                <code>docker-entrypoint.sh</code> (Docker).
+                <code>search_cards</code>, <code>get_card</code>) are exposed as POST endpoints.
+                Started alongside the Flask app by <code>docker-entrypoint.sh</code>
+                in Docker, or manually when running <code>python app.py</code> natively.
             </p>
 
             <table style="width:100%; border-collapse:collapse; font-size:0.82rem; margin-bottom:0.75rem;">
@@ -411,6 +411,26 @@
     </div>
 
     <div class="eval-config" style="margin-top: 1.5rem;">
+        <h2 class="eval-config-heading">MTG Chat Prompt</h2>
+        <div style="padding: 1rem;">
+            <textarea name="chat_prompt" form="chat-prompt-form" class="prompt-editor chat-prompt-area"
+                      placeholder="Enter the system prompt for MTG Chat…">{{ chat_prompt or default_chat_prompt }}</textarea>
+            <form method="post" id="chat-prompt-form" style="margin-top: 0.75rem;">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="save_chat_prompt" value="1">
+                {# pass through existing config fields so Save doesn't wipe them #}
+                <input type="hidden" name="llm_backend" value="{{ llm_backend }}">
+                <input type="hidden" name="llm_base_url" value="{{ llm_base_url }}">
+                <input type="hidden" name="llm_model" value="{{ llm_model }}">
+                <div style="display:flex; gap:0.5rem;">
+                    <button type="submit" class="eval-config-save" style="margin-left:0;">Save Prompt</button>
+                    <button type="button" id="reset-chat-prompt" class="eval-test-btn">Reset to Default</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <div class="eval-config" style="margin-top: 1.5rem;">
         <h2 class="eval-config-heading">Commander Eval Prompt</h2>
         <div style="padding: 1rem;">
             <textarea name="eval_prompt" form="prompt-form" class="prompt-editor eval-prompt-area"
@@ -503,6 +523,9 @@ document.getElementById('reset-verify-prompt').addEventListener('click', functio
 });
 document.getElementById('reset-review-prompt').addEventListener('click', function() {
     document.querySelector('.review-prompt-area').value = {{ default_review_prompt | tojson | safe }};
+});
+document.getElementById('reset-chat-prompt').addEventListener('click', function() {
+    document.querySelector('.chat-prompt-area').value = {{ default_chat_prompt | tojson | safe }};
 });
 </script>
 
@@ -647,7 +670,8 @@ document.getElementById('reset-review-prompt').addEventListener('click', functio
                     statusEl.innerHTML = '<span style="color:#f85149;">&#x2717; MCPO proxy is up but MCP SSE backend is down.</span>';
                 } else {
                     statusEl.innerHTML = '<span style="color:#f85149;">&#x2717; MCP services not running. ' +
-                        'Run <code>./run.sh start</code>.</span>';
+                        'Start the app with <code>docker compose up -d</code> (Docker) or ' +
+                        '<code>python -m mtg.mcp_server --transport sse</code> (native).</span>';
                 }
             })
             .catch(function() {

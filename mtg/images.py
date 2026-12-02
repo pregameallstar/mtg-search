@@ -6,6 +6,7 @@ Image proxy fetching lives here so serve_image can delegate to it.
 
 import os
 import re
+import tempfile
 import time
 from html import escape as html_escape
 from urllib.request import Request, urlopen
@@ -64,9 +65,24 @@ def fetch_scryfall_image(image_dir, scryfall_id, size, face):
             req = Request(scryfall_url, headers={"User-Agent": "mtg-search/1.0"})
             with urlopen(req, timeout=10) as resp:
                 img_data = resp.read()
-            os.makedirs(os.path.dirname(full_path), exist_ok=True)
-            with open(full_path, "wb") as f:
-                f.write(img_data)
+            directory = os.path.dirname(full_path)
+            os.makedirs(directory, exist_ok=True)
+            # Write to a temp file in the same directory, then atomically
+            # replace: a concurrent reader never sees a partial image, and a
+            # crash cannot leave a truncated file that looks cached forever.
+            fd, temp_path = tempfile.mkstemp(
+                prefix=f".{scryfall_id}.", suffix=".tmp", dir=directory
+            )
+            try:
+                with os.fdopen(fd, "wb") as f:
+                    f.write(img_data)
+                os.replace(temp_path, full_path)
+            except Exception:
+                try:
+                    os.unlink(temp_path)
+                except OSError:
+                    pass
+                raise
             return full_path
         except Exception as e:
             last_err = e
@@ -75,6 +91,15 @@ def fetch_scryfall_image(image_dir, scryfall_id, size, face):
 
 
 # --- Mana symbol helpers ---
+
+# mana-font draws these symbols as two half-glyphs and only combines the halves
+# into one symbol when `ms-cost` is present. Without it, `{W/B}` renders as two
+# full symbols and a cost like `{1}{W/B}{W/B}` looks like five pips instead of
+# three.
+SPLIT_SYMBOL_CLASSES = frozenset({
+    "wu", "ub", "br", "rg", "gw", "wb", "ur", "bg", "rw", "gu",
+    "2w", "2u", "2b", "2r", "2g",
+})
 
 
 def mana_symbols(cost):
@@ -97,7 +122,11 @@ def mana_symbols(cost):
     # because escaping leaves braces untouched.
     result = html_escape(str(cost), quote=False)
     for text, cls in SYMBOLS.items():
-        result = result.replace(text, f'<i class="ms ms-{cls}"></i>')
+        if cls in SPLIT_SYMBOL_CLASSES:
+            replacement = f'<i class="ms ms-cost ms-{cls}"></i>'
+        else:
+            replacement = f'<i class="ms ms-{cls}"></i>'
+        result = result.replace(text, replacement)
     # Fallback: bare generic/colorless — {X}, {2}, {10}, etc. mana-font
     # classes are lowercase (ms-x), so normalize X as well as digits.
     result = re.sub(

@@ -150,7 +150,18 @@ def estimate_bracket(
         score = max(score, 4)
     if combo_count is not None and combo_count >= 3:
         score = max(score, 5)
-    if avg_mv is not None and avg_mv >= 4.0 and not game_changers and not mld:
+    # A high curve only argues for a lower bracket when no escalating signal
+    # fired. Applying this clamp after escalation used to turn a 3-combo deck
+    # with an expensive curve into "bracket 2", contradicting its own signals.
+    escalating = (
+        bool(game_changers)
+        or bool(mld)
+        or len(extra_turns) >= 2
+        or len(tutors) >= 5
+        or len(fast_mana) >= 3
+        or bool(combo_count)
+    )
+    if avg_mv is not None and avg_mv >= 4.0 and not escalating:
         score = min(score, 2)
     if (not game_changers and not mld and not extra_turns and not fast_mana
             and len(tutors) <= 2 and not combo_count):
@@ -172,7 +183,7 @@ def estimate_bracket(
         "signals": signals,
         "salt": {
             "average": salt_avg,
-            "score": round(salt_avg * 25) if salt_avg is not None else None,
+            "score": max(0, min(100, round(salt_avg * 25))) if salt_avg is not None else None,
             "top": top_salt,
         },
         "interaction": {

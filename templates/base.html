@@ -6,6 +6,7 @@
     <title>{% block title %}MTG Search{% endblock %}</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/mana-font@1.18.0/css/mana.min.css">
+    {% block extra_head %}{% endblock %}
 </head>
 <body>
     {% if not request.args.get('embed') %}
@@ -16,6 +17,8 @@
         <aside class="sidebar">
             <ul class="sidebar-nav">
                 <li><a href="/search">Search</a></li>
+                <li class="sidebar-section-label">Assistant</li>
+                <li><a href="/chat">💬 MTG Chat</a></li>
                 <li class="sidebar-section-label">Tools</li>
                 <li><a href="/similar">Similarity</a></li>
                 <li><a href="/commanders">Commander Finder</a></li>

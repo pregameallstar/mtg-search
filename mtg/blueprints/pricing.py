@@ -3,6 +3,7 @@
 import json
 import os
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from urllib.request import Request, urlopen
 from urllib.error import URLError
@@ -17,6 +18,12 @@ pricing_bp = Blueprint("pricing", __name__)
 
 CACHE_TTL_SECONDS = 24 * 3600  # 24 hours
 SCRYFALL_API = "https://api.scryfall.com"
+# A cold 50-card chunk fetched sequentially can block a worker for minutes.
+# Keep concurrency bounded so Scryfall still sees a polite client.
+try:
+    MAX_FETCH_WORKERS = max(1, min(int(os.environ.get("PRICING_FETCH_WORKERS", "6")), 16))
+except (TypeError, ValueError):
+    MAX_FETCH_WORKERS = 6
 
 
 def _cache_path(scryfall_id):
@@ -119,13 +126,15 @@ def api_pricing_fetch():
     if len(ids) > 200:
         return jsonify({"error": "Maximum 200 IDs per request."}), 400
 
+    valid_ids = [sid for sid in ids if is_scryfall_id(sid)]
     result = {}
-    for sid in ids:
-        if not is_scryfall_id(sid):
-            continue
-        prices, _ = _get_prices(sid)
-        if prices is not None:
-            result[sid] = prices
+    if valid_ids:
+        workers = min(MAX_FETCH_WORKERS, len(valid_ids))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            fetched = pool.map(_get_prices, valid_ids)
+            for sid, (prices, _cached) in zip(valid_ids, fetched):
+                if prices is not None:
+                    result[sid] = prices
 
     return jsonify({"success": True, "prices": result})
 

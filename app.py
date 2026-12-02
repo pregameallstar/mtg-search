@@ -6,8 +6,9 @@ ponytail: routes split into blueprint modules under mtg/blueprints/.
 """
 
 import os
+from urllib.parse import urlparse
 
-from flask import Flask, g, session, request
+from flask import Flask, g, session, request, abort
 
 from mtg.shared import (
     resolve_bind_path,
@@ -15,6 +16,10 @@ from mtg.shared import (
 )
 from mtg.similarity import similarity_label
 from mtg.csrf import csrf_token
+import mtg.shared as _shared
+
+# Keep the web app and the MCP server looking at the same card database.
+_shared.DATABASE = os.environ.get("MTG_DATABASE", _shared.DATABASE)
 
 app = Flask(__name__)
 
@@ -26,12 +31,27 @@ if not _secret_key:
     try:
         with open(_key_path, "rb") as f:
             _secret_key = f.read()
+        try:
+            os.chmod(_key_path, 0o600)
+        except OSError:
+            pass
     except (FileNotFoundError, IsADirectoryError):
         _secret_key = os.urandom(24)
         _wrote = False
         try:
-            with open(_key_path, "wb") as f:
+            # Create the session-signing key owner-only. The default umask
+            # would leave it world-readable (0644).
+            fd = os.open(
+                _key_path,
+                os.O_WRONLY | os.O_CREAT | os.O_TRUNC,
+                0o600,
+            )
+            with os.fdopen(fd, "wb") as f:
                 f.write(_secret_key)
+            try:
+                os.chmod(_key_path, 0o600)
+            except OSError:
+                pass
             _wrote = True
         except (OSError, IsADirectoryError):
             pass
@@ -53,6 +73,27 @@ app.config["MAX_CONTENT_LENGTH"] = int(
 @app.before_request
 def _mark_session_permanent():
     session.permanent = True
+
+
+@app.before_request
+def _same_origin_guard():
+    """Defense-in-depth for mutating requests.
+
+    SameSite=Lax and JSON preflight already block most cross-site writes. This
+    adds an explicit Origin check when a browser supplies one, without
+    requiring non-browser/API clients to send an Origin header.
+    """
+    if request.method in ("GET", "HEAD", "OPTIONS"):
+        return None
+    origin = request.headers.get("Origin")
+    if not origin:
+        return None
+    if origin == "null":
+        abort(403)
+    parsed = urlparse(origin)
+    if parsed.netloc and parsed.netloc != request.host:
+        abort(403)
+    return None
 
 
 @app.after_request
@@ -102,6 +143,7 @@ def _inject_db_state():
 
 from mtg.blueprints.search import search_bp
 from mtg.blueprints.similar import similar_bp
+from mtg.blueprints.chat import chat_bp
 from mtg.blueprints.config import config_bp
 from mtg.blueprints.eval import eval_bp
 from mtg.blueprints.eval_landing import eval_landing_bp
@@ -115,6 +157,7 @@ from mtg.blueprints.pricing import pricing_bp
 
 app.register_blueprint(search_bp)
 app.register_blueprint(similar_bp)
+app.register_blueprint(chat_bp)
 app.register_blueprint(config_bp)
 app.register_blueprint(eval_bp)
 app.register_blueprint(eval_landing_bp)

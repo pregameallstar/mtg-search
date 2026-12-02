@@ -10,6 +10,7 @@ No Flask imports: callers pass ``request.args`` or a plain mapping, and a
 
 from __future__ import annotations
 
+import math
 import re
 import sqlite3
 from dataclasses import dataclass
@@ -134,18 +135,49 @@ def _optional_float(args: Any, key: str) -> float | None:
         return None
 
 
+def _number(value: Any) -> float | None:
+    """Parse a numeric search value, returning None for junk ("*", "abc")."""
+    try:
+        number = float(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
+
+
 def _n(op: str, field: str, cast: bool = False) -> str | None:
     """Return a SQL clause for a numeric operator + field.
 
-    Handles =, <, >, <=, >=. If cast=True, the field is text — use CAST AS REAL
-    for comparison, which handles integer and fractional values. '*' and
-    non-numeric values cast to NULL, which fails any comparison → excluded.
+    Handles =, <, >, <=, >=. If cast=True, the field is text: the comparison
+    casts to REAL *and* requires the text to look numeric. This guard matters
+    because SQLite's ``CAST('*' AS REAL)`` and ``CAST('abc' AS REAL)`` both
+    return 0.0 — a bare CAST would silently compare junk as zero instead of
+    excluding it (report S-4).
     """
     ops = {"=": "=", "<": "<", ">": ">", "<=": "<=", ">=": ">="}
-    if op in ops:
-        col = f"CAST(c.{field} AS REAL)" if cast else f"c.{field}"
-        return f"{col} {ops[op]} ?"
-    return None
+    if op not in ops:
+        return None
+    if cast:
+        guard = (
+            f"c.{field} IS NOT NULL AND c.{field} != '' "
+            f"AND c.{field} NOT GLOB '*[^0-9.-]*'"
+        )
+        return f"{guard} AND CAST(c.{field} AS REAL) {ops[op]} ?"
+    return f"c.{field} {ops[op]} ?"
+
+
+# Canonical color-identity rule names. Different tools historically used
+# different aliases; normalizing them here prevents an alias such as
+# "at_most_inclusive" from falling through to the at_least branch (M-14).
+CI_RULE_ALIASES = {
+    "within": "at_most",
+    "subset": "at_most",
+    "at_most": "at_most",
+    "at_most_inclusive": "at_most",
+    "at_least": "at_least",
+    "superset": "at_least",
+    "contains": "at_least",
+    "exact": "exact",
+}
 
 
 def _escape_like(value: str) -> str:
@@ -160,15 +192,23 @@ def build_search_query(args: Any) -> SearchQuery:
     """
     q = _text(args, "q")
     name = _text(args, "name")
+    name_exact = str(_raw_get(args, "name_exact", "")).strip().lower() in {
+        "1", "true", "yes",
+    }
     oracle = _text(args, "oracle")
     type_line = _text(args, "type_line")
     mana_cost = _text(args, "mana_cost")
     keywords = _text(args, "keywords")
+    role = _text(args, "role")
 
     color = _text(args, "color")
     color_rule = str(_raw_get(args, "color_rule", "at_least")).strip()
     ci = _text(args, "ci")
-    ci_rule = str(_raw_get(args, "ci_rule", "at_least")).strip()
+    ci_rule_raw = str(_raw_get(args, "ci_rule", "at_least")).strip().lower()
+    ci_rule = CI_RULE_ALIASES.get(ci_rule_raw)
+    ci_rule_invalid = ci_rule is None
+    if ci_rule_invalid:
+        ci_rule = "at_least"  # inert; the CI branch below emits 1 = 0
 
     mv = _text(args, "mv")
     mv_op = str(_raw_get(args, "mv_op", "=")).strip()
@@ -219,6 +259,16 @@ def build_search_query(args: Any) -> SearchQuery:
     has_content_warning = _raw_get(args, "has_content_warning", "")
 
     warnings: list[str] = []
+    if role:
+        # The classifier filter runs in run_search (role is not expressible in
+        # SQL). Warn early for a typo instead of silently returning nothing.
+        from mtg.roles import PRIMARY_MAP, ROLE_ORDER
+
+        known_roles = {r.lower() for r in ROLE_ORDER} | {
+            str(value).lower() for value in PRIMARY_MAP.values()
+        }
+        if role.lower() not in known_roles:
+            warnings.append(f"Unknown role: {role}")
     sort = str(_raw_get(args, "sort", "name")).strip().lower()
     if sort not in SORT_FIELDS:
         warnings.append(f"Unknown sort: {sort}")
@@ -262,8 +312,24 @@ def build_search_query(args: Any) -> SearchQuery:
             "CASE WHEN instr(c.name, ' // ') > 0 "
             "THEN substr(c.name, 1, instr(c.name, ' // ') - 1) ELSE c.name END"
         )
-        where.append(f"{front_only} LIKE ? ESCAPE '\\'")
-        params.append(f"%{_escape_like(name)}%")
+        if name_exact:
+            # SQLite's LOWER() only folds ASCII. Compare the folded form (fast
+            # path for ASCII) plus explicit case variants so non-ASCII names
+            # such as "Æther Vial" still match a lowercase query (report S-8).
+            variants = sorted({
+                name, name.lower(), name.upper(), name.casefold(),
+                name.title(), name.capitalize(),
+            })
+            placeholders = ",".join("?" * len(variants))
+            where.append(
+                f"(LOWER({front_only}) = LOWER(?) "
+                f"OR {front_only} IN ({placeholders}))"
+            )
+            params.append(name)
+            params.extend(variants)
+        else:
+            where.append(f"{front_only} LIKE ? ESCAPE '\\'")
+            params.append(f"%{_escape_like(name)}%")
 
     # Oracle text only (comma-separated, AND logic).
     if oracle:
@@ -288,12 +354,14 @@ def build_search_query(args: Any) -> SearchQuery:
         for kw in keywords.split(","):
             kw = kw.strip()
             if kw:
-                where.append("c.keywords LIKE ?")
-                params.append(f"%{kw}%")
+                where.append("c.keywords LIKE ? ESCAPE '\\'")
+                params.append(f"%{_escape_like(kw)}%")
 
     # Colors (WUBRGC).
     if color:
-        color_chars = [ch for ch in color.upper() if ch in "WUBRGC"]
+        color_chars = list(dict.fromkeys(
+            ch for ch in color.upper() if ch in "WUBRGC"
+        ))
         has_c = "C" in color_chars
         color_chars = [ch for ch in color_chars if ch != "C"]
         if has_c:
@@ -322,7 +390,9 @@ def build_search_query(args: Any) -> SearchQuery:
 
     # Color identity (WUBRGC).
     if ci:
-        ci_chars = [ch for ch in ci.upper() if ch in "WUBRGC"]
+        ci_chars = list(dict.fromkeys(
+            ch for ch in ci.upper() if ch in "WUBRGC"
+        ))
         has_c = "C" in ci_chars
         ci_chars = [ch for ch in ci_chars if ch != "C"]
         if has_c:
@@ -343,57 +413,65 @@ def build_search_query(args: Any) -> SearchQuery:
                 for ch in ci_chars:
                     where.append("c.colorIdentity LIKE ?")
                     params.append(f"%{ch}%")
-
-    # Mana value.
-    if mv:
-        try:
-            if mv_op in ("<", ">", "<=", ">="):
-                where.append(f"c.manaValue {mv_op} ?")
-                params.append(float(mv))
-            else:
-                range_match = _range_match(mv)
-                if range_match:
-                    lo, hi = range_match
-                    if lo > hi:
-                        lo, hi = hi, lo
-                    where.append("c.manaValue BETWEEN ? AND ?")
-                    params.extend([lo, hi])
-                elif mv_op == "=":
-                    where.append("c.manaValue = ?")
-                    params.append(float(mv))
-                else:
-                    warnings.append(f"Invalid mana value operator: {mv_op}")
-                    where.append("1 = 0")
-        except (ValueError, TypeError):
-            warnings.append(f"Unparseable mana value: {mv}")
+        if ci_rule_invalid:
+            warnings.append(f"Unknown color identity rule: {ci_rule_raw}")
             where.append("1 = 0")
 
-    # Power (text column, CAST for comparisons).
-    if pow_val:
-        if pow_val == "*":
-            where.append("c.power = '*'")
+    # Mana value. Parse before appending the clause so a junk value cannot
+    # leave an unbound "?" behind (report S-2).
+    if mv:
+        if mv_op in ("<", ">", "<=", ">="):
+            bound = _number(mv)
+            if bound is None:
+                warnings.append(f"Unparseable mana value: {mv}")
+                where.append("1 = 0")
+            else:
+                where.append(f"c.manaValue {mv_op} ?")
+                params.append(bound)
         else:
-            clause = _n(pow_op, "power", cast=True)
-            if clause:
-                where.append(clause)
-                params.append(pow_val)
+            range_match = _range_match(mv)
+            if range_match:
+                lo, hi = range_match
+                if lo > hi:
+                    lo, hi = hi, lo
+                where.append("c.manaValue BETWEEN ? AND ?")
+                params.extend([lo, hi])
+            elif mv_op == "=":
+                bound = _number(mv)
+                if bound is None:
+                    warnings.append(f"Unparseable mana value: {mv}")
+                    where.append("1 = 0")
+                else:
+                    where.append("c.manaValue = ?")
+                    params.append(bound)
+            else:
+                warnings.append(f"Invalid mana value operator: {mv_op}")
+                where.append("1 = 0")
 
-    # Toughness.
-    if tou_val:
-        if tou_val == "*":
-            where.append("c.toughness = '*'")
-        else:
-            clause = _n(tou_op, "toughness", cast=True)
-            if clause:
-                where.append(clause)
-                params.append(tou_val)
-
-    # Loyalty.
-    if loy_val:
-        clause = _n(loy_op, "loyalty", cast=True)
-        if clause:
-            where.append(clause)
-            params.append(loy_val)
+    # Power / toughness / loyalty (text columns: CAST for comparisons). Junk
+    # values ("abc") and non-numeric stats ("*", "1+*") never compare as 0.
+    for field, raw, op, label in (
+        ("power", pow_val, pow_op, "power"),
+        ("toughness", tou_val, tou_op, "toughness"),
+        ("loyalty", loy_val, loy_op, "loyalty"),
+    ):
+        if not raw:
+            continue
+        if raw == "*":
+            where.append(f"c.{field} = '*'")
+            continue
+        number = _number(raw)
+        if number is None:
+            warnings.append(f"Unparseable {label}: {raw}")
+            where.append("1 = 0")
+            continue
+        clause = _n(op, field, cast=True)
+        if clause is None:
+            warnings.append(f"Invalid {label} operator: {op}")
+            where.append("1 = 0")
+            continue
+        where.append(clause)
+        params.append(number)
 
     # Rarity (multi-select).
     if rarities:
@@ -410,8 +488,8 @@ def build_search_query(args: Any) -> SearchQuery:
     if games:
         clauses = []
         for g in games:
-            clauses.append("c.availability LIKE ?")
-            params.append(f"%{g}%")
+            clauses.append("c.availability LIKE ? ESCAPE '\\'")
+            params.append(f"%{_escape_like(g)}%")
         where.append("(" + " OR ".join(clauses) + ")")
 
     # Format legality. The same join also serves commander_only.
@@ -510,8 +588,8 @@ def build_search_query(args: Any) -> SearchQuery:
         else:
             warnings.append(f"Invalid release_before date: {release_before}")
     if produced_mana:
-        where.append("c.producedMana LIKE ?")
-        params.append(f"%{produced_mana}%")
+        where.append("c.producedMana LIKE ? ESCAPE '\\'")
+        params.append(f"%{_escape_like(produced_mana)}%")
     if finish:
         if finish in FINISHES:
             # `finishes` is a comma-separated list ("nonfoil, foil"). A plain
@@ -537,7 +615,7 @@ def build_search_query(args: Any) -> SearchQuery:
         where.append("c.hasContentWarning = 1")
 
     has_filters = bool(any([
-        q, name, oracle, type_line, mana_cost, keywords, color, ci, mv,
+        q, name, oracle, type_line, mana_cost, keywords, role, color, ci, mv,
         pow_val, tou_val, loy_val, rarities, games, fmt, set_code,
         is_reprint, is_reserved, is_funny, is_oversized, is_fullart,
         is_textless, is_promo, is_rebalanced, border, layout, frame,
@@ -565,7 +643,7 @@ def build_search_query(args: Any) -> SearchQuery:
         SELECT {NAME_EXPR} as name, c.name as fullName, c.manaCost,
                c.manaValue, c.type, c.types, c.rarity, c.setCode,
                c.colors, c.colorIdentity, ci.scryfallId, s.name as setName,
-               MAX(s.releaseDate) as releaseDate, c.number,
+               MAX(s.releaseDate) as releaseDate, c.number, c.text, c.keywords,
                c.edhrecRank, c.edhrecSaltiness, c.isGameChanger
         FROM cards c
         JOIN cardIdentifiers ci ON c.uuid = ci.uuid
@@ -580,10 +658,12 @@ def build_search_query(args: Any) -> SearchQuery:
     values = {
         "query": q,
         "name": name,
+        "name_exact": name_exact,
         "oracle": oracle,
         "type_line": type_line,
         "mana_cost": mana_cost,
         "keywords": keywords,
+        "role": role,
         "color": color,
         "color_rule": color_rule,
         "ci": ci,
@@ -699,6 +779,58 @@ def empty_search_result(query: SearchQuery) -> dict[str, Any]:
     }
 
 
+def _match_role_filter(wanted: str, info: dict[str, Any]) -> bool:
+    """Match a role filter against a card's roles or primary bucket.
+
+    Kept in sync with ``mcp_server._match_role`` so the web/API search and the
+    MCP search return the same cards for the same role.
+    """
+    lowered = str(wanted or "").strip().lower()
+    if not lowered:
+        return True
+    roles = [str(role).lower() for role in info.get("roles") or []]
+    primary = str(info.get("primary") or "").lower()
+    return lowered in roles or lowered == primary
+
+
+def _run_role_search(db: Any, query: SearchQuery, role: str) -> dict[str, Any]:
+    """Run a search and apply the role classifier (report S-3).
+
+    Roles are semantic, not a column, so the structured rows are classified
+    once and paginated in Python. Total/pages reflect the filtered set, unlike
+    the old silent no-op that echoed ``has_filters`` and returned everything.
+    """
+    from mtg.roles import classify_roles
+
+    scanned_total = db.execute(query.count_sql, query.params).fetchone()[0]
+    if scanned_total == 0:
+        rows: list[Any] = []
+    else:
+        rows = db.execute(
+            query.data_sql, list(query.params) + [max(1, scanned_total), 0]
+        ).fetchall()
+    matched = [row for row in rows if _match_role_filter(role, classify_roles(row))]
+
+    total = len(matched)
+    random_sample = query.values.get("sort") == "random"
+    if random_sample:
+        total_pages = 0 if total == 0 else 1
+        page_rows = matched[:query.per_page]
+    else:
+        total_pages = max(1, (total + query.per_page - 1) // query.per_page)
+        start = (query.page - 1) * query.per_page
+        page_rows = matched[start:start + query.per_page]
+
+    return {
+        "results": page_rows,
+        "total": total,
+        "total_pages": total_pages,
+        "has_filters": True,
+        "random_sample": random_sample,
+        "warnings": list(query.warnings),
+    }
+
+
 def run_search(db: Any, query: SearchQuery) -> dict[str, Any]:
     """Execute a built search and return JSON/template-ready results.
 
@@ -707,6 +839,10 @@ def run_search(db: Any, query: SearchQuery) -> dict[str, Any]:
     """
     if not query.has_filters:
         return empty_search_result(query)
+
+    role = str(query.values.get("role") or "").strip()
+    if role:
+        return _run_role_search(db, query, role)
 
     total = db.execute(query.count_sql, query.params).fetchone()[0]
     random_sample = query.values.get("sort") == "random"
@@ -735,7 +871,8 @@ def run_search(db: Any, query: SearchQuery) -> dict[str, Any]:
 
 
 API_FILTER_KEYS = (
-    "query", "name", "oracle", "type_line", "mana_cost", "keywords",
+    "query", "name", "name_exact", "oracle", "type_line", "mana_cost",
+    "keywords", "role",
     "color", "color_rule", "ci", "ci_rule", "mv", "mv_op",
     "pow_val", "pow_op", "tou_val", "tou_op", "loy_val", "loy_op",
     "rarities", "games", "fmt", "legality", "set_code",

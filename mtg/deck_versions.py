@@ -18,11 +18,34 @@ from mtg.deck_stats import analyze_deck
 from mtg.shared import sanitize_filename
 from mtg.storage import write_json_atomic
 
+# Auto-snapshots run on every save; keep a bounded history per deck so months
+# of autosaves do not turn listing into a full-directory JSON parse.
+RETENTION_PER_DECK = 100
+
+# Fields written only by Deck Doctor. They are preserved across builder saves
+# and must not cause optimistic-concurrency conflicts with an open builder tab.
+_SAVE_HASH_IGNORED = (
+    "reviewNotes",
+    "reviewNotesUpdatedAt",
+    "deckBrief",
+    "baseHash",
+    "previousName",
+    "_contentHash",
+)
+
 
 def deck_content_hash(deck: Mapping[str, Any]) -> str:
     """Stable hash of the saved deck content."""
     canonical = json.dumps(deck, sort_keys=True, separators=(",", ":"), default=str)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def deck_save_hash(deck: Mapping[str, Any]) -> str:
+    """Hash of the builder-owned deck fields (optimistic-concurrency token)."""
+    canonical = {
+        key: value for key, value in deck.items() if key not in _SAVE_HASH_IGNORED
+    }
+    return deck_content_hash(canonical)
 
 
 def snapshot_filename(deck_name: str, content_hash: str,
@@ -32,12 +55,21 @@ def snapshot_filename(deck_name: str, content_hash: str,
     return f"{base}__{when.strftime('%Y%m%dT%H%M%SZ')}__{content_hash[:8]}.json"
 
 
+def _deck_prefix(deck_name: str) -> str:
+    return sanitize_filename(deck_name or "deck").replace(".json", "") + "__"
+
+
 def _version_files(directory: str, deck_name: str = "") -> list[str]:
     if not os.path.isdir(directory):
         return []
+    prefix = _deck_prefix(deck_name) if deck_name else ""
     out = []
     for filename in os.listdir(directory):
         if not filename.endswith(".json"):
+            continue
+        # Filter by the predictable per-deck prefix before opening/parsing so
+        # one deck's autosave does not JSON-decode every other deck's history.
+        if prefix and not filename.startswith(prefix):
             continue
         out.append(filename)
     out.sort(reverse=True)
@@ -55,6 +87,14 @@ def _read_version(directory: str, filename: str) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
+def _quantity(card: Mapping[str, Any]) -> int:
+    """Tolerant quantity coercion; bad imports must not break History."""
+    try:
+        return max(1, int(card.get("quantity") or 1))
+    except (TypeError, ValueError):
+        return 1
+
+
 def list_versions(directory: str, deck_name: str) -> list[dict[str, Any]]:
     versions = []
     for filename in _version_files(directory, deck_name):
@@ -66,7 +106,7 @@ def list_versions(directory: str, deck_name: str) -> list[dict[str, Any]]:
         snapshot = data.get("snapshot") if isinstance(data.get("snapshot"), dict) else {}
         cards = snapshot.get("cards") if isinstance(snapshot.get("cards"), list) else []
         total = sum(
-            int(card.get("quantity") or 1) for card in cards
+            _quantity(card) for card in cards
             if isinstance(card, dict)
         )
         versions.append({
@@ -84,12 +124,31 @@ def list_versions(directory: str, deck_name: str) -> list[dict[str, Any]]:
     return versions
 
 
-def load_version(directory: str, filename: str) -> dict | None:
+def load_version(directory: str, filename: str,
+                 deck_name: str | None = None) -> dict | None:
+    """Read a snapshot. When ``deck_name`` is given, reject other decks' files."""
     data = _read_version(directory, filename)
     if not isinstance(data, dict):
         return None
+    if deck_name is not None and data.get("deck") != deck_name:
+        return None
     snapshot = data.get("snapshot")
     return snapshot if isinstance(snapshot, dict) else None
+
+
+def _prune_versions(directory: str, deck_name: str,
+                    keep: int | None = None) -> None:
+    """Drop the oldest snapshots for one deck, leaving ``keep`` newest."""
+    if keep is None:
+        keep = RETENTION_PER_DECK
+    if keep <= 0:
+        return
+    files = _version_files(directory, deck_name)
+    for filename in files[keep:]:
+        try:
+            os.unlink(os.path.join(directory, filename))
+        except OSError:
+            pass
 
 
 def write_version(
@@ -135,6 +194,7 @@ def write_version(
         "snapshot": dict(deck),
     }
     write_json_atomic(path, payload)
+    _prune_versions(directory, name)
     return filename, "created"
 
 
@@ -146,51 +206,162 @@ def _card_key(card: Mapping[str, Any]) -> str:
     return name or str(card.get("name") or "")
 
 
-def _card_map(deck: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
-    out = {}
+def _front_name(value: Any) -> str:
+    return str(value or "").split(" // ", 1)[0].strip().lower()
+
+
+def _card_tags(card: Mapping[str, Any]) -> list[str]:
+    raw = card.get("tags")
+    if not isinstance(raw, (list, tuple, set)):
+        return []
+    return sorted({str(tag).strip().lower() for tag in raw if str(tag).strip()})
+
+
+def _iter_deck_cards(deck: Mapping[str, Any]):
     for card in deck.get("cards") or []:
-        if not isinstance(card, Mapping):
-            continue
+        if isinstance(card, Mapping):
+            yield card, "main"
+    sections = deck.get("sections")
+    if isinstance(sections, Mapping):
+        for section_name, rows in sections.items():
+            if not isinstance(rows, list):
+                continue
+            for card in rows:
+                if isinstance(card, Mapping):
+                    yield card, str(section_name)
+
+
+def _card_map(deck: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
+    out: dict[str, dict[str, Any]] = {}
+    for card, section in _iter_deck_cards(deck):
         key = _card_key(card)
         if not key:
             continue
+        qty = _quantity(card)
+        tags = _card_tags(card)
+        marked = bool(card.get("markedForRemoval"))
+        note = str(card.get("note") or "")
         existing = out.get(key)
-        qty = int(card.get("quantity") or 1)
         if existing:
             existing["quantity"] += qty
-        else:
-            out[key] = {
-                "name": card.get("name") or "",
-                "setCode": card.get("setCode") or "",
-                "number": card.get("number") or "",
-                "quantity": qty,
-            }
+            existing["sections"][section] = existing["sections"].get(section, 0) + qty
+            existing["tags"] = sorted(set(existing["tags"]) | set(tags))
+            existing["markedForRemoval"] = existing["markedForRemoval"] or marked
+            if not existing["note"] and note:
+                existing["note"] = note
+            continue
+        out[key] = {
+            "name": card.get("name") or "",
+            "setCode": card.get("setCode") or "",
+            "number": card.get("number") or "",
+            "quantity": qty,
+            "section": section,
+            "sections": {section: qty},
+            "tags": tags,
+            "note": note,
+            "markedForRemoval": marked,
+        }
+    for entry in out.values():
+        entry["sectionNames"] = sorted(entry["sections"])
+        entry["section"] = ", ".join(entry["sectionNames"])
     return out
 
 
 def compare_decks(a: Mapping[str, Any], b: Mapping[str, Any]) -> dict[str, Any]:
-    """Compare two deck objects by card identity, counts, and analysis."""
+    """Compare two deck objects by card identity, counts, and analysis.
+
+    Besides quantity changes, the result tracks section moves, removal marks,
+    tag edits, note edits, and same-name printing swaps so the History diff
+    reflects the removal/replacement workflow rather than showing "no changes".
+    """
     map_a = _card_map(a)
     map_b = _card_map(b)
 
-    added = [
+    added_raw = [
         {**map_b[key], "key": key}
         for key in sorted(map_b)
         if key not in map_a
     ]
-    removed = [
+    removed_raw = [
         {**map_a[key], "key": key}
         for key in sorted(map_a)
         if key not in map_b
     ]
+
+    # A same-name/different-UUID change is a printing swap, not an add+remove.
+    added_by_name: dict[str, list[dict[str, Any]]] = {}
+    for item in added_raw:
+        name = _front_name(item.get("name"))
+        if name:
+            added_by_name.setdefault(name, []).append(item)
+    consumed: set[str] = set()
+    printing = []
+    removed = []
+    for item in removed_raw:
+        bucket = added_by_name.get(_front_name(item.get("name"))) or []
+        match = next((candidate for candidate in bucket if candidate["key"] not in consumed), None)
+        if match is None:
+            removed.append(item)
+            continue
+        consumed.add(match["key"])
+        printing.append({
+            "key": item["key"],
+            "name": match["name"] or item["name"],
+            "from": {
+                "uuid": item["key"],
+                "setCode": item.get("setCode", ""),
+                "number": item.get("number", ""),
+            },
+            "to": {
+                "uuid": match["key"],
+                "setCode": match.get("setCode", ""),
+                "number": match.get("number", ""),
+            },
+        })
+    added = [item for item in added_raw if item["key"] not in consumed]
+
     changed = []
+    moves = []
+    marked = []
+    retagged = []
+    noted = []
     for key in sorted(set(map_a) & set(map_b)):
-        if map_a[key]["quantity"] != map_b[key]["quantity"]:
+        before = map_a[key]
+        after = map_b[key]
+        if before["quantity"] != after["quantity"]:
             changed.append({
                 "key": key,
-                "name": map_b[key]["name"],
-                "from": map_a[key]["quantity"],
-                "to": map_b[key]["quantity"],
+                "name": after["name"],
+                "from": before["quantity"],
+                "to": after["quantity"],
+            })
+        if before["sectionNames"] != after["sectionNames"]:
+            moves.append({
+                "key": key,
+                "name": after["name"],
+                "from": before["section"],
+                "to": after["section"],
+            })
+        if before["markedForRemoval"] != after["markedForRemoval"]:
+            marked.append({
+                "key": key,
+                "name": after["name"],
+                "from": before["markedForRemoval"],
+                "to": after["markedForRemoval"],
+            })
+        if before["tags"] != after["tags"]:
+            retagged.append({
+                "key": key,
+                "name": after["name"],
+                "from": before["tags"],
+                "to": after["tags"],
+            })
+        if before["note"] != after["note"]:
+            noted.append({
+                "key": key,
+                "name": after["name"],
+                "from": before["note"],
+                "to": after["note"],
             })
 
     def audit(deck):
@@ -238,10 +409,20 @@ def compare_decks(a: Mapping[str, Any], b: Mapping[str, Any]) -> dict[str, Any]:
         "added": added,
         "removed": removed,
         "changed": changed,
+        "moves": moves,
+        "marked": marked,
+        "retagged": retagged,
+        "notes": noted,
+        "printing": printing,
         "roles": role_delta,
         "summary": {
             "added": len(added),
             "removed": len(removed),
             "changed": len(changed),
+            "moved": len(moves),
+            "marked": len(marked),
+            "retagged": len(retagged),
+            "notes": len(noted),
+            "printing": len(printing),
         },
     }

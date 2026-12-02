@@ -4,11 +4,17 @@ import json
 import os
 import re
 import sys
-from urllib.parse import urljoin
+import urllib.request
+from urllib.parse import urljoin, urlparse
 
 
 def _parse_json(text):
-    """Parse JSON from LLM output, robust against common formatting mistakes."""
+    """Parse JSON from LLM output, robust against common formatting mistakes.
+
+    Returns whatever ``json.loads`` produces (object, array, or scalar). Callers
+    that need an object must check ``isinstance(result, dict)``; ``generate()``
+    enforces that contract for the normal LLM paths.
+    """
     if not text or not text.strip():
         raise ValueError("LLM returned empty response")
     # Strip markdown code fences
@@ -27,6 +33,19 @@ def _parse_json(text):
     # Fix trailing commas before } or ]
     text = re.sub(r",\s*([}\]])", r"\1", text)
 
+    # Fix unescaped newlines/tabs inside quoted strings (LLMs sometimes do).
+    # ponytail: run this BEFORE the comma-insertion regexes. Those regexes treat
+    # a newline as a token boundary, so an unescaped newline inside a string
+    # could otherwise get a comma injected into the string value.
+    def _fix_strings(m):
+        inner = m.group(1)
+        inner = inner.replace("\t", "\\t").replace("\r", "\\r")
+        if inner.count("\n") > 0 and '\\n' not in inner:
+            inner = inner.replace("\n", "\\n")
+        return '"' + inner + '"'
+
+    text = re.sub(r'"([^"\\]*(?:\\.[^"\\]*)*)"', _fix_strings, text)
+
     # Fix missing commas between JSON tokens
     # ponytail: LLMs often forget commas between array elements or object pairs.
     # These patterns match two adjacent JSON values without a comma between them.
@@ -38,16 +57,6 @@ def _parse_json(text):
     text = re.sub(r'\]\s*\n\s*\{', '],\n{', text)         # ]\n{          — array close followed by object
     text = re.sub(r'(\d+|true|false|null)\s*\n\s*"', r'\1,\n"', text)  # number/bool\n"val"
     text = re.sub(r'(\d+|true|false|null)\s*\n\s*\{', r'\1,\n{', text)  # number/bool\n{
-
-    # Fix unescaped newlines/tabs inside quoted strings (LLMs sometimes do this)
-    def _fix_strings(m):
-        inner = m.group(1)
-        inner = inner.replace("\t", "\\t").replace("\r", "\\r")
-        if inner.count("\n") > 0 and '\\n' not in inner:
-            inner = inner.replace("\n", "\\n")
-        return '"' + inner + '"'
-
-    text = re.sub(r'"([^"\\]*(?:\\.[^"\\]*)*)"', _fix_strings, text)
 
     # ponytail: fix invalid JSON escape sequences — LLMs sometimes use
     # Python/shell escaping in JSON (e.g. \', \=, \s). Valid JSON escapes:
@@ -77,10 +86,15 @@ def _timeout_seconds(timeout=None):
 
 def generate(system_prompt, user_prompt, backend=None, api_key=None,
              base_url=None, model=None, timeout=None):
-    """Send prompt to configured LLM, return parsed JSON dict.
+    """Send prompt to configured LLM, return a parsed JSON **object** (dict).
 
     Args override env vars when provided. Falls back to env vars otherwise.
     ``timeout`` bounds the HTTP request (default 120s, or LLM_TIMEOUT_SECONDS).
+
+    Raises ``ValueError`` when the response parses to a non-object (array,
+    string, number). Callers already retry on ``ValueError`` with a stricter
+    "return only valid JSON" prompt; ``_parse_json`` itself stays permissive so
+    lower-level callers that want arrays can still use it directly.
     """
     backend = backend or os.environ.get("LLM_BACKEND", "openai")
     api_key = api_key or os.environ.get("LLM_API_KEY")
@@ -93,11 +107,14 @@ def generate(system_prompt, user_prompt, backend=None, api_key=None,
 
     if backend == "anthropic":
         model = model or os.environ.get("LLM_MODEL", "claude-sonnet-5")
-        return _anthropic(api_key, model, system_prompt, user_prompt, timeout)
+        result = _anthropic(api_key, model, system_prompt, user_prompt, timeout)
     else:
         base_url = base_url or os.environ.get("LLM_BASE_URL", "https://api.openai.com/v1")
         model = model or os.environ.get("LLM_MODEL", "gpt-4o")
-        return _openai(api_key, base_url, model, system_prompt, user_prompt, timeout)
+        result = _openai(api_key, base_url, model, system_prompt, user_prompt, timeout)
+    if not isinstance(result, dict):
+        raise ValueError("LLM returned a non-object JSON response.")
+    return result
 
 
 def _openai(api_key, base_url, model, system_prompt, user_prompt, timeout=120.0):
@@ -143,12 +160,29 @@ def _anthropic(api_key, model, system_prompt, user_prompt, timeout=120.0):
     return _parse_json(text)
 
 
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Keep the Authorization header only on same-host redirects.
+
+    A configured (or compromised) endpoint could redirect to an attacker host;
+    urllib would otherwise resend ``Authorization: Bearer <key>``.
+    """
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        new_req = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new_req is not None:
+            old_host = urlparse(req.full_url).netloc.lower()
+            new_host = urlparse(newurl).netloc.lower()
+            if old_host != new_host:
+                new_req.remove_header("Authorization")
+        return new_req
+
+
 def fetch_models(base_url, api_key):
     """Return [{"id": ..., "name": ...}] from the endpoint.
 
     Tries both OpenAI /v1/models and Ollama /api/tags formats.
     """
-    import urllib.request
+    opener = urllib.request.build_opener(_SafeRedirectHandler)
 
     urls = [
         urljoin(base_url.rstrip("/") + "/", "models"),
@@ -160,7 +194,7 @@ def fetch_models(base_url, api_key):
             req = urllib.request.Request(url)
             if api_key:
                 req.add_header("Authorization", f"Bearer {api_key}")
-            with urllib.request.urlopen(req, timeout=10) as resp:
+            with opener.open(req, timeout=10) as resp:
                 data = json.loads(resp.read())
                 # OpenAI format: {"object": "list", "data": [{"id": "gpt-4o", ...}]}
                 if "data" in data and isinstance(data["data"], list):

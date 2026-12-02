@@ -1,0 +1,277 @@
+{
+  "label": "effects",
+  "summary": {
+    "before": {
+      "queries": 8,
+      "recall_at_8": 0.0,
+      "mrr": 0.0,
+      "avg_latency_ms": 0.0
+    },
+    "after": {
+      "queries": 8,
+      "recall_at_8": 0.8667,
+      "mrr": 0.875,
+      "avg_latency_ms": 313.2
+    }
+  },
+  "queries": [
+    {
+      "id": "e01",
+      "effect": "cards that reduce the cost of casting artifacts",
+      "color_identity": "",
+      "type_line": "",
+      "expected": [
+        "Foundry Inspector",
+        "Etherium Sculptor",
+        "Enthusiastic Mechanaut",
+        "Voyager Quickwelder"
+      ],
+      "before": [],
+      "after": [
+        "Foundry Inspector",
+        "Etherium Sculptor",
+        "Enthusiastic Mechanaut",
+        "Voyager Quickwelder",
+        "Shuri, Wakandan Inventor",
+        "Lodestone Golem",
+        "Saheeli, Filigree Master"
+      ],
+      "before_recall": 0.0,
+      "before_rr": 0.0,
+      "after_recall": 1.0,
+      "after_rr": 1.0,
+      "after_hits": [
+        "Foundry Inspector",
+        "Etherium Sculptor",
+        "Enthusiastic Mechanaut",
+        "Voyager Quickwelder"
+      ],
+      "latency_ms": 298.9
+    },
+    {
+      "id": "e02",
+      "effect": "cards that reduce the cost of activated abilities",
+      "color_identity": "",
+      "type_line": "",
+      "expected": [
+        "Zirda, the Dawnwaker",
+        "Biomancer's Familiar",
+        "Training Grounds",
+        "Heartstone"
+      ],
+      "before": [],
+      "after": [
+        "Zirda, the Dawnwaker",
+        "Training Grounds",
+        "Biomancer's Familiar",
+        "Heartstone",
+        "Agatha of the Vile Cauldron",
+        "Fighter Class",
+        "Silver-Fur Master",
+        "Strong Back"
+      ],
+      "before_recall": 0.0,
+      "before_rr": 0.0,
+      "after_recall": 1.0,
+      "after_rr": 1.0,
+      "after_hits": [
+        "Zirda, the Dawnwaker",
+        "Training Grounds",
+        "Biomancer's Familiar",
+        "Heartstone"
+      ],
+      "latency_ms": 684.6
+    },
+    {
+      "id": "e03",
+      "effect": "Black and White legendary creatures that reanimate or return a card from the graveyard",
+      "color_identity": "BW",
+      "type_line": "Legendary Creature",
+      "expected": [
+        "Sheoldred, Whispering One",
+        "Teshar, Ancestor's Apostle",
+        "Bruna, the Fading Light // Brisela, Voice of Nightmares",
+        "Carmen, Cruel Skymarcher",
+        "Gollum, Patient Plotter",
+        "Ashcoat of the Shadow Swarm"
+      ],
+      "before": [],
+      "after": [
+        "Sheoldred, Whispering One",
+        "Teshar, Ancestor's Apostle",
+        "Bruna, the Fading Light",
+        "Cid, Freeflier Pilot",
+        "Carmen, Cruel Skymarcher",
+        "Celestine, the Living Saint",
+        "Squall, SeeD Mercenary",
+        "Reya Dawnbringer"
+      ],
+      "before_recall": 0.0,
+      "before_rr": 0.0,
+      "after_recall": 0.6667,
+      "after_rr": 1.0,
+      "after_hits": [
+        "Sheoldred, Whispering One",
+        "Teshar, Ancestor's Apostle",
+        "Bruna, the Fading Light",
+        "Carmen, Cruel Skymarcher"
+      ],
+      "latency_ms": 504.5
+    },
+    {
+      "id": "e04",
+      "effect": "Black and White legendary creatures that return a card from the graveyard to their hand",
+      "color_identity": "BW",
+      "type_line": "Legendary Creature",
+      "expected": [
+        "Gollum, Patient Plotter",
+        "Ashcoat of the Shadow Swarm",
+        "Ravos, Soultender",
+        "Karai, Future of the Foot",
+        "Teshar, Ancestor's Apostle"
+      ],
+      "before": [],
+      "after": [
+        "Cid, Freeflier Pilot",
+        "Gollum, Patient Plotter",
+        "Ashcoat of the Shadow Swarm",
+        "Elena, Turk Recruit",
+        "Tombstone, Career Criminal",
+        "Layla Hassan",
+        "Ravos, Soultender",
+        "Sivriss, Nightmare Speaker"
+      ],
+      "before_recall": 0.0,
+      "before_rr": 0.0,
+      "after_recall": 0.6,
+      "after_rr": 0.5,
+      "after_hits": [
+        "Gollum, Patient Plotter",
+        "Ashcoat of the Shadow Swarm",
+        "Ravos, Soultender"
+      ],
+      "latency_ms": 248.3
+    },
+    {
+      "id": "e05",
+      "effect": "UG legendary creatures that grant haste",
+      "color_identity": "UG",
+      "type_line": "Legendary Creature",
+      "expected": [
+        "Alaundo the Seer",
+        "Surrak, the Hunt Caller",
+        "Hellcat, Undying Vigilante",
+        "Surrak and Goreclaw",
+        "Runadi, Behemoth Caller"
+      ],
+      "before": [],
+      "after": [
+        "Surrak and Goreclaw",
+        "Surrak, the Hunt Caller",
+        "Runadi, Behemoth Caller",
+        "Alaundo the Seer",
+        "Hellcat, Undying Vigilante"
+      ],
+      "before_recall": 0.0,
+      "before_rr": 0.0,
+      "after_recall": 1.0,
+      "after_rr": 1.0,
+      "after_hits": [
+        "Surrak and Goreclaw",
+        "Surrak, the Hunt Caller",
+        "Runadi, Behemoth Caller",
+        "Alaundo the Seer",
+        "Hellcat, Undying Vigilante"
+      ],
+      "latency_ms": 153.4
+    },
+    {
+      "id": "e06",
+      "effect": "cards that trigger whenever you scry",
+      "color_identity": "",
+      "type_line": "",
+      "expected": [
+        "Matoya, Archon Elder",
+        "Galadriel of Lothlórien",
+        "Arwen Undómiel",
+        "Elrond, Master of Healing",
+        "Legolas, Counter of Kills",
+        "Proft, Consulting Detective"
+      ],
+      "before": [],
+      "after": [
+        "Planetarium of Wan Shi Tong",
+        "Matoya, Archon Elder",
+        "Elvish Mariner",
+        "Elrond, Master of Healing",
+        "Galadriel of Lothlórien",
+        "Arwen Undómiel",
+        "Celeborn the Wise",
+        "Lost Isle Calling"
+      ],
+      "before_recall": 0.0,
+      "before_rr": 0.0,
+      "after_recall": 0.6667,
+      "after_rr": 0.5,
+      "after_hits": [
+        "Matoya, Archon Elder",
+        "Elrond, Master of Healing",
+        "Galadriel of Lothlórien",
+        "Arwen Undómiel"
+      ],
+      "latency_ms": 185.0
+    },
+    {
+      "id": "e07",
+      "effect": "cards that create a token whenever you draw a card",
+      "color_identity": "",
+      "type_line": "",
+      "expected": [
+        "The Locust God",
+        "Nadir Kraken"
+      ],
+      "before": [],
+      "after": [
+        "The Locust God",
+        "Nadir Kraken",
+        "The Watcher in the Water"
+      ],
+      "before_recall": 0.0,
+      "before_rr": 0.0,
+      "after_recall": 1.0,
+      "after_rr": 1.0,
+      "after_hits": [
+        "The Locust God",
+        "Nadir Kraken"
+      ],
+      "latency_ms": 148.8
+    },
+    {
+      "id": "e08",
+      "effect": "one-sided board wipes that destroy only opponents' creatures",
+      "color_identity": "",
+      "type_line": "",
+      "expected": [
+        "In Garruk's Wake",
+        "Plague Wind",
+        "Dread Cacodemon"
+      ],
+      "before": [],
+      "after": [
+        "In Garruk's Wake",
+        "Plague Wind",
+        "Dread Cacodemon"
+      ],
+      "before_recall": 0.0,
+      "before_rr": 0.0,
+      "after_recall": 1.0,
+      "after_rr": 1.0,
+      "after_hits": [
+        "In Garruk's Wake",
+        "Plague Wind",
+        "Dread Cacodemon"
+      ],
+      "latency_ms": 282.2
+    }
+  ]
+}

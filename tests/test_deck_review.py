@@ -177,3 +177,51 @@ def test_fingerprint_options_include_brief():
     a = review.fingerprint_options({"brief": "A"})
     b = review.fingerprint_options({"brief": "B"})
     assert a["brief"] != b["brief"]
+
+
+# --------------------------------------------------------------------------- #
+# QA deep-dive regressions (R-8, R-9)
+# --------------------------------------------------------------------------- #
+
+def test_validate_analysis_does_not_replace_must_keep_card():
+    deck = _deck()
+    deck["cards"].append({"name": "Blood Artist", "quantity": 1})
+    candidates = {"Ramp": [{"name": "Mana Crypt"}]}
+    result, validation = review.validate_analysis(
+        {
+            "adds": [{"name": "Mana Crypt", "reason": "fast mana",
+                      "replaces": "Blood Artist"}],
+            "cuts": [],
+        },
+        deck,
+        candidates,
+        must_keep=["Blood Artist"],
+    )
+    assert result["adds"][0]["replaces"] is None
+    assert any("must-keep" in warning for warning in validation["warnings"])
+
+
+def test_validate_analysis_does_not_replace_the_commander():
+    deck = _deck()
+    candidates = {"Ramp": [{"name": "Mana Crypt"}]}
+    result, validation = review.validate_analysis(
+        {
+            "adds": [{"name": "Mana Crypt", "reason": "fast mana",
+                      "replaces": "Alela, Artful Provocateur"}],
+            "cuts": [],
+        },
+        deck,
+        candidates,
+    )
+    assert result["adds"][0]["replaces"] is None
+    assert any("commander" in warning for warning in validation["warnings"])
+
+
+def test_fingerprint_options_include_verification_and_custom_prompt():
+    base = review.fingerprint_options({"review_prompt": "A", "verify_llm": False})
+    changed_prompt = review.fingerprint_options({"review_prompt": "B", "verify_llm": False})
+    changed_verify = review.fingerprint_options({"review_prompt": "A", "verify_llm": True})
+    assert "review_prompt" in base and "verify_llm" in base
+    assert base != changed_prompt
+    assert base != changed_verify
+    assert len(base["review_prompt"]) == 64

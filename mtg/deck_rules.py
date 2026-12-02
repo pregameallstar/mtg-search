@@ -178,7 +178,7 @@ def validate_deck(
                 "colorIdentity": str(card.get("colorIdentity") or ""),
             })
         legality = _legality(card)
-        if legality and legality.lower() not in ("legal", "not legal"):
+        if legality and legality.lower() != "legal":
             errors.append({
                 "code": "card_not_legal",
                 "message": f"{card.get('name', name)} is {legality} in Commander.",

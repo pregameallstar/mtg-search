@@ -362,23 +362,28 @@
                         <option value="mv">Mana Value</option>
                     </select>
                 </label>
+                <label class="deck-overflow-label" title="When the main deck is full, new cards go here">
+                    Overflow:
+                    <select id="deck-overflow-select" class="deck-sort-select">
+                        <option value="Maybeboard">Maybeboard</option>
+                    </select>
+                </label>
                 <label class="deck-include-label" id="deck-include-main-label" title="Include main deck in cost" style="display:none;">
                     <input type="checkbox" id="deck-include-main-cb" checked> Cost
                 </label>
             </div>
 
-            {# Tag Stats #}
-            <div id="tag-stats" class="tag-stats" hidden></div>
-
-            {# Tag filters (rendered by JS) #}
+            {# Tag legend + filters (rendered by JS) #}
             <div id="tag-filter-bar" class="tag-filter-bar" hidden></div>
 
             {# Group By Toggle #}
-            <div class="deck-group-toolbar" id="deck-group-toolbar" hidden>
+            <div class="deck-group-toolbar" id="deck-group-toolbar">
                 <label class="deck-group-label">Group:
                     <select id="deck-group-select" class="deck-group-select">
                         <option value="type">Type</option>
                         <option value="tag">Tag</option>
+                        <option value="type-mv">Type and Mana Value</option>
+                        <option value="type-color">Type and Color</option>
                     </select>
                 </label>
             </div>

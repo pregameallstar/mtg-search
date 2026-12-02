@@ -19,7 +19,9 @@ Storage shape (saved on the deck as ``deckBrief``)
 
 ``reviewNotes`` remains the canonical free-form notes field for backward
 compatibility; ``deckBrief.notes`` mirrors it. A deck with only ``reviewNotes``
-is migrated to an otherwise-empty brief when read.
+is migrated to an otherwise-empty brief when read. When a hand-edited deck has
+both values and they disagree, the structured ``deckBrief.notes`` wins because
+it is the field the brief editor writes; ``reviewNotes`` is the legacy mirror.
 """
 
 from __future__ import annotations
@@ -104,9 +106,47 @@ _BRIEF_ROLE_RE = re.compile(
 # ("the deck has two counterspells") as a limit.
 _BRIEF_CAP_CONTEXT_RE = re.compile(
     r"rule\s*0|constrain|constraint|restrict|limit|maximum|\bmax\b|"
-    r"at most|no more than|only|cap(?:ped)?|playgroup",
+    r"at most|no more than|only|cap(?:ped)?|playgroup|"
+    r"at least|minimum|or more|no fewer|\bwant(?:ed)?\b|\bneed(?:ed)?\b|"
+    r"\brequire[sd]?\b",
     re.IGNORECASE,
 )
+
+# Constraint direction. A minimum ("at least 10 ramp", "5 wipes minimum")
+# asks for *more*, so it must never be stored as a maximum cap.
+_MIN_CUE_RE = re.compile(
+    r"at\s+least|minimum|\bmin\b|or\s+more|no\s+fewer(?:\s+than)?|"
+    r"\bwant(?:ed)?\b|\bneed(?:ed)?\b|\brequire[sd]?\b",
+    re.IGNORECASE,
+)
+_MAX_CUE_RE = re.compile(
+    r"\bmax(?:imum)?\b|at\s+most|no\s+more\s+than|up\s+to|only|"
+    r"\bcap(?:ped)?\b|\blimit(?:ed)?(?:\s+to)?\b|\bexactly\b",
+    re.IGNORECASE,
+)
+
+
+def _brief_cap_direction(sentence: str, start: int, end: int) -> str | None:
+    """Return ``"min"``/``"max"`` for the constraint a number belongs to.
+
+    Directional words before the number win by proximity; a trailing word
+    ("5 wipes minimum") is honoured only inside the same clause so a comma-
+    separated "2 wipes, at least 10 ramp" does not flip the first constraint.
+    """
+    before = sentence[:start]
+    cues: list[tuple[int, str]] = []
+    for match in _MIN_CUE_RE.finditer(before):
+        cues.append((match.start(), "min"))
+    for match in _MAX_CUE_RE.finditer(before):
+        cues.append((match.start(), "max"))
+    if cues:
+        return max(cues, key=lambda item: item[0])[1]
+    suffix = re.split(r"[,;.!?]", sentence[end:], maxsplit=1)[0][:40]
+    if _MIN_CUE_RE.search(suffix):
+        return "min"
+    if _MAX_CUE_RE.search(suffix):
+        return "max"
+    return None
 
 
 def _brief_role(phrase: str) -> str | None:
@@ -129,7 +169,9 @@ def brief_role_caps(brief: str | None) -> dict[str, int]:
     Returns ``{role: max_count}`` for sentences that look like constraints.
     This is intentionally conservative: it understands patterns such as
     "Rule 0: max 2 board wipes", "no more than 2 counterspells", "no tutors",
-    and "2 boardwipes" inside a Rule 0 / playgroup clause.
+    and "2 boardwipes" inside a Rule 0 / playgroup clause. Minimums and desires
+    ("at least 10 ramp", "I want 20 lands", "5 wipes minimum") are ignored:
+    they ask for more cards, not fewer.
     """
     text = str(brief or "")
     if not text.strip():
@@ -145,12 +187,16 @@ def brief_role_caps(brief: str | None) -> dict[str, int]:
             if role:
                 caps[role] = 0
         for match in re.finditer(
-            r"(\d{1,2})\s+" + _BRIEF_ROLE_RE.pattern, sentence, re.IGNORECASE
+            r"\b(\d{1,3})\b\s+" + _BRIEF_ROLE_RE.pattern, sentence, re.IGNORECASE
         ):
             role = _brief_role_in(match.group(0))
             if not role:
                 continue
-            count = max(0, int(match.group(1)))
+            if _brief_cap_direction(sentence, match.start(1), match.end(1)) == "min":
+                continue
+            # Clamp like normalize_constraints: a "max 100 lands" typo must not
+            # be read as 0, and a cap is never meaningful above 99.
+            count = max(0, min(int(match.group(1)), 99))
             caps[role] = min(caps.get(role, count), count)
     return caps
 
@@ -261,7 +307,10 @@ def brief_from_deck(deck: Mapping[str, Any]) -> dict[str, Any]:
     raw = deck.get("deckBrief") if isinstance(deck, Mapping) else None
     review_notes = str(deck.get("reviewNotes") or "") if isinstance(deck, Mapping) else ""
     raw_notes = str(raw.get("notes") or "") if isinstance(raw, Mapping) else ""
-    notes = review_notes or raw_notes
+    # The structured brief is the field the editor writes; reviewNotes is its
+    # legacy mirror. Prefer the structured value when a hand-edited deck has
+    # both but they disagree.
+    notes = raw_notes or review_notes
     if isinstance(raw, Mapping):
         return normalize_brief(raw, notes=notes)
     return normalize_brief({}, notes=notes)

@@ -1,0 +1,188 @@
+{
+  "activated_ability_cost": {
+    "synonyms": [
+      "activated ability cost",
+      "activated abilities cost",
+      "reduce activation cost",
+      "cheaper abilities",
+      "abilities cost less",
+      "reduce the cost of activated abilities",
+      "cost of activated abilities",
+      "reduce activated ability cost",
+      "cheaper activated abilities",
+      "make abilities cheaper",
+      "discount on activated abilities",
+      "cost reduction for abilities",
+      "lower activation costs",
+      "activated abilities cost less"
+    ],
+    "fragments": [
+      "activated abilities cost",
+      "abilities cost {",
+      "cost less to activate",
+      "less to activate",
+      "abilities you activate",
+      "activated abilities of creatures"
+    ]
+  },
+  "artifact_cost": {
+    "synonyms": [
+      "artifact cost",
+      "artifact costs",
+      "artifacts cost less",
+      "artifact spells",
+      "cheaper artifacts",
+      "reduce the cost of casting artifacts",
+      "reduce artifact cost",
+      "artifact cost reduction",
+      "reduces the cost of casting artifacts",
+      "cost reduction for artifacts",
+      "artifact spells cost less",
+      "discount on artifacts",
+      "artifacts cost less to cast",
+      "make artifacts cheaper",
+      "lower the cost of artifacts",
+      "lower artifact costs"
+    ],
+    "fragments": [
+      "artifact spells you cast cost",
+      "artifact spells cost",
+      "artifact spells you cast less"
+    ]
+  },
+  "asymmetric_wipe": {
+    "synonyms": [
+      "asymmetric wipe",
+      "one sided wipe",
+      "destroy opponents creatures",
+      "wipe only opponents",
+      "only opponents creatures",
+      "wipe only my opponents",
+      "destroy only their creatures",
+      "one sided board wipe",
+      "spares my creatures",
+      "destroy all their creatures",
+      "wipe their board",
+      "only their creatures"
+    ],
+    "fragments": [
+      "destroy all creatures you don't control",
+      "destroy all creatures your opponents control"
+    ]
+  },
+  "cost_reduction": {
+    "synonyms": [
+      "cost reduction",
+      "cost reducer",
+      "spells cost less",
+      "cheaper spells",
+      "make spells cheaper",
+      "reduce spell costs",
+      "discount on spells",
+      "lower spell costs",
+      "reduce the cost of spells",
+      "spell cost reduction"
+    ],
+    "fragments": [
+      "spells you cast cost",
+      "cost less to cast"
+    ]
+  },
+  "haste": {
+    "synonyms": [
+      "haste",
+      "grant haste",
+      "give haste",
+      "haste granter",
+      "give my creatures haste",
+      "creatures have haste",
+      "haste enablers",
+      "give a creature haste",
+      "grant my creatures haste"
+    ],
+    "fragments": [
+      "have haste",
+      "gains haste",
+      "creatures you control have haste"
+    ]
+  },
+  "reanimate": {
+    "synonyms": [
+      "reanimate",
+      "reanimation",
+      "return from graveyard",
+      "graveyard to battlefield",
+      "bring back from the graveyard",
+      "bring back a creature",
+      "bring creatures back",
+      "resurrect",
+      "resurrection",
+      "return a creature from the graveyard",
+      "put a creature from the graveyard onto the battlefield",
+      "return from the graveyard to the battlefield"
+    ],
+    "fragments": [
+      "return target creature card from your graveyard to the battlefield",
+      "put target creature card from your graveyard onto the battlefield",
+      "from your graveyard to the battlefield"
+    ]
+  },
+  "return_to_hand": {
+    "synonyms": [
+      "return to hand",
+      "return from graveyard",
+      "graveyard to hand",
+      "recur to hand",
+      "return a card from the graveyard",
+      "return to my hand",
+      "bring back to hand",
+      "recur from the graveyard",
+      "return from graveyard to hand",
+      "put a card from the graveyard into your hand"
+    ],
+    "fragments": [
+      "return target creature card from your graveyard to your hand",
+      "return target card from your graveyard to your hand",
+      "from your graveyard to your hand"
+    ]
+  },
+  "scry_trigger": {
+    "synonyms": [
+      "scry trigger",
+      "whenever you scry",
+      "scry payoff",
+      "scry synergy",
+      "when i scry",
+      "whenever i scry",
+      "when scrying",
+      "trigger when scrying",
+      "scry payoffs"
+    ],
+    "fragments": [
+      "whenever you scry",
+      "whenever you scry or surveil"
+    ]
+  },
+  "token_on_draw": {
+    "synonyms": [
+      "token on draw",
+      "draw token",
+      "whenever you draw create",
+      "draw payoff token",
+      "create a token whenever you draw",
+      "token whenever you draw",
+      "whenever you draw create a token",
+      "draw a card create a token",
+      "make a token when i draw",
+      "create tokens whenever i draw",
+      "token whenever i draw",
+      "tokens on draw",
+      "draw a card make a token",
+      "make tokens when i draw"
+    ],
+    "fragments": [
+      "whenever you draw a card, create a 1/1",
+      "whenever you draw a card, create a token"
+    ]
+  }
+}

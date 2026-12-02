@@ -14,11 +14,13 @@ services:
       - "${BIND_ADDR:-127.0.0.1}:${MCPO_PORT:-8000}:8000"
     volumes:
       - ./AllPrintings.sqlite:/app/AllPrintings.sqlite
+      - ./rules.sqlite:/app/rules.sqlite
       - ./embeddings:/app/embeddings
       - ./images:/app/images
       - ./eval_reports:/app/eval_reports
       - ./deck_reviews:/app/deck_reviews
-      - prompt_store:/app/prompt_store
+      - ./prompt_store:/app/prompt_store
+      - ./chat_data:/app/chat_data
       - ./.secret_key:/app/.secret_key
       - ./.last_ingest.json:/app/.last_ingest.json
       # ponytail: dev overlays — edit code on host, reflected live in container
@@ -37,6 +39,9 @@ services:
       - LLM_MODEL=${LLM_MODEL:-}
       - LLM_API_KEY=${LLM_API_KEY:-}
       - LLM_TIMEOUT_SECONDS=${LLM_TIMEOUT_SECONDS:-120}
+      - STUDIO_BASE_URL=${STUDIO_BASE_URL:-}
+      - STUDIO_MODEL=${STUDIO_MODEL:-}
+      - STUDIO_API_KEY=${STUDIO_API_KEY:-}
       - MCP_SSE_PORT=${MCP_SSE_PORT:-8765}
       # Inside the container the services must bind all interfaces so Docker's
       # port mapping can reach them; the host-side bind is controlled above.
@@ -59,6 +64,3 @@ services:
     environment:
       - SEARXNG_SECRET=${SEARXNG_SECRET?SEARXNG_SECRET is required}
     restart: unless-stopped
-
-volumes:
-  prompt_store:

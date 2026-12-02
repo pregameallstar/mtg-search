@@ -1,0 +1,86 @@
+{
+  "aristocrats": {
+    "synonyms": ["aristocrats", "sacrifice", "dies", "death trigger", "drain"],
+    "fragments": [
+      "whenever a creature dies",
+      "sacrifice a creature",
+      "whenever another creature you control dies",
+      "sacrifice another creature",
+      "you may sacrifice"
+    ]
+  },
+  "blink": {
+    "synonyms": ["blink", "flicker", "etb"],
+    "fragments": ["exile target creature", "return it to the battlefield"]
+  },
+  "counters": {
+    "synonyms": ["counters", "+1/+1 counters", "proliferate", "go tall"],
+    "fragments": ["+1/+1 counter", "each kind of counter"]
+  },
+  "group hug": {
+    "synonyms": ["group hug", "hug"],
+    "fragments": ["each player draws"]
+  },
+  "lands": {
+    "synonyms": ["lands", "landfall", "land matters", "land deck"],
+    "fragments": ["lands you control", "land you control", "additional land"]
+  },
+  "lifegain": {
+    "synonyms": ["lifegain", "life gain", "soul sisters"],
+    "fragments": ["whenever you gain life", "you gain life"]
+  },
+  "reanimator": {
+    "synonyms": ["reanimator", "reanimate", "graveyard recursion", "recursion"],
+    "fragments": [
+      "return target creature card from your graveyard",
+      "from your graveyard to the battlefield"
+    ]
+  },
+  "spellslinger": {
+    "synonyms": ["spellslinger", "spells", "instant and sorcery", "storm"],
+    "fragments": [
+      "whenever you cast an instant or sorcery",
+      "instant or sorcery",
+      "instant and sorcery"
+    ]
+  },
+  "stax": {
+    "synonyms": ["stax", "tax", "hatebears", "prison"],
+    "fragments": [
+      "opponents can't cast spells",
+      "spells your opponents cast cost",
+      "permanents enter tapped"
+    ]
+  },
+  "superfriends": {
+    "synonyms": ["superfriends", "planeswalkers"],
+    "fragments": ["planeswalker"]
+  },
+  "tokens": {
+    "synonyms": ["tokens", "token", "go wide", "token swarm"],
+    "fragments": [
+      "create a 1/1",
+      "create a token",
+      "tokens you control",
+      "twice that many"
+    ]
+  },
+  "treasure": {
+    "synonyms": ["treasure", "treasures"],
+    "fragments": ["create a treasure token"]
+  },
+  "voltron": {
+    "synonyms": ["voltron", "single creature", "commander damage", "equipment", "auras"],
+    "fragments": [
+      "equipped creature",
+      "attacks alone",
+      "commander damage",
+      "aura",
+      "attach"
+    ]
+  },
+  "wheels": {
+    "synonyms": ["wheels", "wheel", "discard hand"],
+    "fragments": ["each player discards their hand", "draws seven cards"]
+  }
+}

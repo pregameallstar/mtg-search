@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+{% block title %}MTG Chat — MTG Search{% endblock %}
+{% block extra_head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='chat.css') }}">
+{% endblock %}
+{% block content %}
+<div class="chat-page">
+    <div class="chat-layout">
+        <aside class="chat-sessions">
+            <div class="chat-sessions-head">
+                <span>Sessions</span>
+                <button type="button" id="chat-new" class="chat-new">+ New</button>
+            </div>
+            <div id="chat-session-list" class="chat-session-list"></div>
+        </aside>
+
+        <section class="chat-main">
+            <div class="chat-header">
+                <div>
+                    <div class="chat-title-line">
+                        <h1>MTG Chat</h1>
+                        <span id="chat-session-title" class="chat-session-title">New chat</span>
+                        <span id="chat-commander" class="chat-commander" hidden>
+                            <span id="chat-commander-colors" class="chat-commander-colors"></span>
+                            <span id="chat-commander-name" class="chat-commander-name"></span>
+                            <button type="button" id="chat-commander-clear" class="chat-commander-clear"
+                                    title="Clear commander context">×</button>
+                        </span>
+                    </div>
+                    <p class="chat-subtitle">
+                        Unsloth Studio does the thinking. MTG Search owns the tools and the conversation.
+                    </p>
+                </div>
+                <div class="chat-header-actions">
+                    <div id="chat-status" class="chat-status">Checking Studio…</div>
+                    <button type="button" id="chat-retry" class="chat-secondary chat-small"
+                            title="Re-run the latest user message and replace the latest answer" disabled>Retry</button>
+                    <button type="button" id="chat-rename" class="chat-secondary chat-small" disabled>Rename</button>
+                    <button type="button" id="chat-delete" class="chat-secondary chat-small" disabled>Delete</button>
+                </div>
+            </div>
+
+            <div id="chat-messages" class="chat-messages" aria-live="polite">
+                <div class="chat-empty" id="chat-empty">
+                    Ask about a card, a deck, a rule, or a price.<br>
+                    <span class="chat-empty-hint">Try “What does Sol Ring do?” or “How many lands are in my Cloud, Ex-Soldier deck?”</span>
+                </div>
+            </div>
+
+            <div class="chat-composer">
+                <div id="chat-mention-chips" class="chat-mention-chips" hidden></div>
+                <div id="chat-mention-menu" class="chat-mention-menu" hidden></div>
+                <textarea id="chat-input" rows="3"
+                          placeholder="Ask a Magic question… Type @ to reference a commander."
+                          autocomplete="off"></textarea>
+                <div class="chat-controls">
+                    <label class="chat-toggle" title="Look up cards, decks, rules, and prices in the local MTG database.">
+                        <input type="checkbox" id="chat-mcp" checked>
+                        Use MTG tools
+                        <span class="chat-help" tabindex="0" role="img"
+                              aria-label="Use MTG tools help"
+                              title="Look up cards, decks, rules, and prices in the local MTG database.">?</span>
+                    </label>
+                    <label class="chat-toggle" title="Hide Maybeboard and other sections from deck results and answers.">
+                        <input type="checkbox" id="chat-main-deck-only" checked>
+                        Main deck only
+                        <span class="chat-help" tabindex="0" role="img"
+                              aria-label="Main deck only help"
+                              title="Hide Maybeboard and other sections from deck results and answers.">?</span>
+                    </label>
+                    <label class="chat-toggle" title="Show response-length controls for this message.">
+                        <input type="checkbox" id="chat-advanced-toggle">
+                        Advanced
+                        <span class="chat-help" tabindex="0" role="img"
+                              aria-label="Advanced options help"
+                              title="Show response-length controls for this message.">?</span>
+                    </label>
+                    <button type="button" id="chat-send" class="chat-primary">Send</button>
+                    <button type="button" id="chat-stop" class="chat-secondary" hidden>Stop</button>
+                </div>
+                <p class="chat-controls-help">
+                    <strong>Use MTG tools</strong> lets the model look up cards, decks, rules, and prices
+                    in the local database. Turn it off for a plain conversation.
+                    <strong>Main deck only</strong> hides Maybeboard and other sections from deck
+                    results and answers. <strong>Advanced</strong> opens the response-length controls.
+                    Type <strong>@</strong> to reference a saved deck's commander; the MCP tools
+                    provide the card and deck details.
+                </p>
+                <div id="chat-advanced" class="chat-advanced" hidden>
+                    <label>
+                        Max tokens
+                        <input id="chat-max-tokens" type="number" min="64" max="2048" value="700">
+                    </label>
+                    <p class="chat-hint">
+                        The system prompt is configured on the
+                        <a href="/config">Configuration</a> page.
+                    </p>
+                </div>
+            </div>
+        </section>
+    </div>
+</div>
+<script>
+    window._mtgCsrf = {{ csrf_token() | tojson }};
+</script>
+{% endblock %}
+{% block extra_scripts %}
+<script src="{{ url_for('static', filename='chat.js') }}"></script>
+{% endblock %}

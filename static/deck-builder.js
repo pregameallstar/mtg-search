@@ -9,6 +9,7 @@
     /* ─── Constants ─── */
     var STORAGE_PREFIX = 'mtg-search-deck-';
     var MAX_CARDS = 100;
+    var DEFAULT_OVERFLOW_SECTION = 'Maybeboard';
     var CARD_COLORS = 'WUBRG';
     var TYPE_ORDER = [
         'Creature', 'Instant', 'Sorcery', 'Artifact',
@@ -54,6 +55,52 @@
         '.mc-x,.mc-y,.mc-z{background:#5a6572;color:#fff;}'
     ].join('\n');
 
+    // Standalone stylesheet for the removal / replacement report export.
+    var REMOVAL_REPORT_CSS = [
+        ':root{--bg:#0d1117;--bg-card:#161b22;--border:#30363d;--text:#c9d1d9;--text-dim:#8b949e;--accent:#58a6ff;--cut:#f85149;--add:#3fb950;}',
+        '*{box-sizing:border-box;}',
+        'body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;line-height:1.5;padding:2rem 1.25rem 4rem;}',
+        '.report{max-width:1200px;margin:0 auto;}',
+        '.report-header{background:var(--bg-card);border:1px solid var(--border);border-radius:12px;padding:1.25rem 1.5rem;margin-bottom:1rem;}',
+        '.report-header h1{margin:0 0 0.35rem;font-size:1.7rem;}',
+        '.report-summary{color:var(--text-dim);font-size:0.9rem;}',
+        '.report-summary strong{color:var(--text);}',
+        '.type-block{margin-top:1.5rem;}',
+        '.type-title{display:flex;align-items:baseline;gap:0.75rem;border-bottom:1px solid var(--border);padding-bottom:0.4rem;margin:0 0 0.75rem;font-size:1.2rem;}',
+        '.type-count{font-size:0.78rem;color:var(--text-dim);font-weight:400;}',
+        '.report-columns{display:grid;grid-template-columns:1fr 1fr;gap:1rem;}',
+        '.report-column{background:var(--bg-card);border:1px solid var(--border);border-radius:10px;padding:0.75rem;}',
+        '.report-column h3{margin:0 0 0.65rem;font-size:0.78rem;text-transform:uppercase;letter-spacing:0.06em;}',
+        '.report-column.cuts h3{color:var(--cut);}',
+        '.report-column.replacements h3{color:var(--add);}',
+        '.card-list{display:flex;flex-direction:column;gap:0.7rem;}',
+        '.card-tile{display:flex;gap:0.75rem;background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:0.5rem;}',
+        '.card-tile.cut{border-left:3px solid var(--cut);}',
+        '.card-tile.replacement{border-left:3px solid var(--add);}',
+        '.card-img{width:150px;height:208px;object-fit:cover;border-radius:6px;flex:0 0 auto;background:var(--bg-card);cursor:zoom-in;transition:filter 0.15s;}',
+        '.card-img:hover{filter:brightness(1.08);}',
+        '.card-img.placeholder{display:flex;align-items:center;justify-content:center;text-align:center;padding:0.5rem;color:var(--text-dim);font-size:0.78rem;border:1px dashed var(--border);cursor:default;}',
+        '.card-image-preview{position:fixed;z-index:1000;top:50%;left:50%;transform:translate(-50%,-50%);display:none;pointer-events:none;}',
+        '.card-image-preview.open{display:block;}',
+        '.card-image-preview img{display:block;width:min(380px,80vw);max-height:88vh;object-fit:contain;border-radius:12px;border:2px solid var(--border);box-shadow:0 12px 48px rgba(0,0,0,0.75);}',
+        '.card-body{min-width:0;}',
+        '.card-body h4{margin:0;font-size:0.98rem;}',
+        '.card-meta{color:var(--text-dim);font-size:0.78rem;margin:0.2rem 0;}',
+        '.mana{display:flex;flex-wrap:wrap;gap:0.2rem;margin:0.35rem 0;}',
+        '.badge{display:inline-block;font-size:0.62rem;font-weight:700;letter-spacing:0.05em;text-transform:uppercase;border-radius:999px;padding:0.08rem 0.42rem;margin-top:0.35rem;}',
+        '.badge.cut{color:var(--cut);border:1px solid color-mix(in srgb,var(--cut) 55%,transparent);background:color-mix(in srgb,var(--cut) 12%,transparent);}',
+        '.badge.replace{color:var(--add);border:1px solid color-mix(in srgb,var(--add) 55%,transparent);background:color-mix(in srgb,var(--add) 12%,transparent);}',
+        '.note{margin-top:0.45rem;background:var(--bg-card);border:1px solid var(--border);border-radius:6px;padding:0.4rem 0.5rem;font-size:0.8rem;}',
+        '.note-label{display:block;font-size:0.6rem;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:var(--text-dim);margin-bottom:0.15rem;}',
+        '.empty{color:var(--text-dim);font-size:0.82rem;font-style:italic;padding:0.25rem 0;}',
+        '.mc{display:inline-flex;align-items:center;justify-content:center;min-width:1.35rem;height:1.35rem;padding:0 0.25rem;border-radius:999px;font-size:0.72rem;font-weight:700;background:#2a2f38;color:#e6edf3;}',
+        '.mc-w{background:#f8f6e3;color:#1a1a1a;}.mc-u{background:#4a90d9;color:#fff;}.mc-b{background:#2a2a2a;color:#e6e6e6;}',
+        '.mc-r{background:#d94a4a;color:#fff;}.mc-g{background:#3f9d58;color:#fff;}.mc-c{background:#b0b8c0;color:#1a1a1a;}',
+        '.mc-tap{background:#a0a0a0;color:#1a1a1a;}.mc-x,.mc-y,.mc-z{background:#5a6572;color:#fff;}',
+        '@media(max-width:800px){.report-columns{grid-template-columns:1fr;}}',
+        '@media(max-width:520px){.card-tile{flex-direction:column;}.card-img{width:100%;height:auto;max-height:340px;}}'
+    ].join('\n');
+
     /* ─── Card Classification ─── */
     // ponytail: history buffer — flushed to server on add/remove events
     var historyBuffer = [];
@@ -76,13 +123,26 @@
         historyBuffer.push(event);
     }
 
-    function flushHistory() {
+    function flushHistory(useBeacon) {
         if (!historyBuffer.length || !deck.name) return;
         var events = historyBuffer.splice(0);
+        var payload = JSON.stringify({ name: deck.name, events: events });
+        if (useBeacon && navigator.sendBeacon) {
+            var queued = navigator.sendBeacon(
+                '/api/deck/history/save',
+                new Blob([payload], { type: 'application/json' })
+            );
+            if (!queued) {
+                // Re-queue so the debounced save / next flush can retry.
+                historyBuffer = events.concat(historyBuffer);
+            }
+            return;
+        }
         fetch('/api/deck/history/save', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ name: deck.name, events: events }),
+            body: payload,
+            keepalive: true,
         }).catch(function () { /* silent — history is nice-to-have */ });
     }
     /* Split the comma-separated `types` field into trimmed, lowercase tokens.
@@ -155,12 +215,25 @@
     }
 
     /* ─── Deck Data Model ─── */
+    function isUnsafeSectionName(name) {
+        /* These keys trip JavaScript's prototype setters instead of creating an
+           own property, silently losing cards on export/import round-trips. */
+        var lowered = String(name || '').toLowerCase();
+        return lowered === '__proto__' || lowered === 'constructor' || lowered === 'prototype';
+    }
+
+    function hasOwn(obj, key) {
+        // sections is a null-prototype map, so it has no hasOwnProperty method.
+        return Object.prototype.hasOwnProperty.call(obj, key);
+    }
+
     function Deck() {
         this.name = '';
         this.commander = null;    // { uuid, setCode, number, name, ... }
         this.cards = [];          // [{ uuid, setCode, number, name, quantity, ... }]
         this.evalData = null;     // Commander eval analysis (from embedded eval iframe)
-        this.sections = {};       // { "Sideboard": [card, ...], "Maybeboard": [card, ...], custom: [...] }
+        this.sections = Object.create(null); // { "Sideboard": [card, ...], "Maybeboard": [card, ...], custom: [...] }
+        this.overflowSection = DEFAULT_OVERFLOW_SECTION; // where full-main-deck adds go
         this.outline = [];        // [{ name, text, cards: [card, ...] }, ...] — Deck Outline sections
         this.guideline = null;    // Guideline template name string (or null)
         this.reviewNotes = '';    // Deck Doctor brief / Rule 0 notes
@@ -169,6 +242,7 @@
         this.pricingStore = null; // Per-deck pricing override (null = use global)
         this.pricingSections = {}; // Section include toggles for cost { "main": true, "Sideboard": false, ... }
         this._savedName = null;   // Last name successfully persisted (rename tracking)
+        this._serverHash = null;  // Last saved content hash (optimistic concurrency)
     }
 
     Deck.prototype.addCard = function (cardData) {
@@ -191,10 +265,10 @@
     };
 
     Deck.prototype._addToMain = function (cardData) {
-        // Regular card — check max deck size
+        // Regular card — a full main deck overflows instead of rejecting.
         var currentTotal = this.getTotalCount();
         if (currentTotal >= MAX_CARDS) {
-            return { error: 'Deck is full (100 cards).' };
+            return this._addToOverflow(cardData);
         }
 
         // Check if card already in deck
@@ -227,10 +301,30 @@
         return this._addToMain(cardData);
     };
 
+    Deck.prototype._addToOverflow = function (cardData) {
+        /* Main deck is full: put the card in the configured overflow section
+           (Maybeboard by default), creating that section if needed. Explicit
+           section targets never reach this path — they are handled by
+           addToSection/moveCardBetweenSections. */
+        if (!this.sections) this.sections = Object.create(null);
+        var sectionName = this.overflowSection || DEFAULT_OVERFLOW_SECTION;
+        var created = false;
+        if (!hasOwn(this.sections, sectionName)) {
+            this.sections[sectionName] = [];
+            created = true;
+        }
+        var result = this.addToSection(sectionName, cardData);
+        if (result.error) return result;
+        result.overflow = true;
+        result.section = sectionName;
+        result.createdSection = created;
+        return result;
+    };
+
     /* ── Custom Sections ── */
     Deck.prototype.addToSection = function (sectionName, cardData) {
         if (!cardData || !cardData.uuid) return { error: 'Invalid card data.' };
-        if (!this.sections) this.sections = {};
+        if (!this.sections) this.sections = Object.create(null);
         var section = this.sections[sectionName];
         if (!section) return { error: 'Section "' + sectionName + '" does not exist. Create it first.' };
         var existing = section.find(function (c) { return c.uuid === cardData.uuid; });
@@ -277,14 +371,15 @@
         var key = name.trim();
         var reserved = ['main', 'commander'];
         if (reserved.indexOf(key.toLowerCase()) !== -1) return { error: 'Reserved name.' };
-        if (!this.sections) this.sections = {};
-        if (this.sections.hasOwnProperty(key)) return { error: 'Section already exists.' };
+        if (isUnsafeSectionName(key)) return { error: 'Reserved name.' };
+        if (!this.sections) this.sections = Object.create(null);
+        if (hasOwn(this.sections, key)) return { error: 'Section already exists.' };
         this.sections[key] = [];
         return { ok: true, name: key };
     };
 
     Deck.prototype.deleteSection = function (name) {
-        if (!this.sections || !this.sections.hasOwnProperty(name)) return { error: 'Section not found.' };
+        if (!this.sections || !hasOwn(this.sections, name)) return { error: 'Section not found.' };
         delete this.sections[name];
         return { ok: true };
     };
@@ -303,6 +398,9 @@
         } else {
             target = this.cards;
             var alreadyInMain = target.find(function (c) { return c.uuid === movedCard.uuid; });
+            if (this.getTotalCount() + (movedCard.quantity || 1) > MAX_CARDS) {
+                return { error: 'Moving this card would exceed the ' + MAX_CARDS + '-card limit.' };
+            }
             if (!isSingletonExempt(movedCard) && (movedCard.quantity || 1) > 1) {
                 return { error: 'Only one copy of this card is allowed in a Commander deck.' };
             }
@@ -341,6 +439,21 @@
         if (!card) return { error: 'Card not found.' };
         card.note = note || '';
         return { ok: true };
+    };
+
+    Deck.prototype.setRemovalMark = function (uuid, sectionName, marked) {
+        // Mark a card as a replacement candidate without removing it. The flag
+        // is persisted with the deck and survives section moves.
+        var list = sectionName ? (this.sections && this.sections[sectionName]) : this.cards;
+        if (!list) return { error: 'Card not found.' };
+        var card = list.find(function (c) { return c.uuid === uuid; });
+        if (!card) return { error: 'Card not found.' };
+        if (marked) {
+            card.markedForRemoval = true;
+        } else {
+            delete card.markedForRemoval;
+        }
+        return { ok: true, marked: !!marked, card: card };
     };
 
     Deck.prototype.removeCard = function (uuid) {
@@ -419,7 +532,8 @@
         this.commander = null;
         this.cards = [];
         this.evalData = null;
-        this.sections = {};
+        this.sections = Object.create(null);
+        this.overflowSection = DEFAULT_OVERFLOW_SECTION;
         this.outline = [];
         this.guideline = null;
         this.reviewNotes = '';
@@ -427,6 +541,8 @@
         this.deckBrief = null;
         this.pricingStore = null;
         this.pricingSections = {};
+        this._savedName = null;
+        this._serverHash = null;
     };
 
     Deck.prototype.clearContents = function () {
@@ -436,7 +552,8 @@
         this.commander = null;
         this.cards = [];
         this.evalData = null;
-        this.sections = {};
+        this.sections = Object.create(null);
+        this.overflowSection = DEFAULT_OVERFLOW_SECTION;
     };
 
     Deck.prototype.getCommanderCI = function () {
@@ -461,6 +578,7 @@
                 supertypes: c.supertypes,
                 tags: c.tags || [],
                 note: c.note || '',
+                markedForRemoval: !!c.markedForRemoval,
                 scryfallId: c.scryfallId || '',
                 roles: c.roles || [],
                 rolePrimary: c.rolePrimary || '',
@@ -468,7 +586,7 @@
             };
         };
 
-        var sectionsExport = {};
+        var sectionsExport = Object.create(null);
         if (this.sections) {
             Object.keys(this.sections).forEach(function (key) {
                 sectionsExport[key] = this.sections[key].map(cardMapper);
@@ -489,6 +607,7 @@
             evalData: this.evalData,
             cards: this.cards.map(cardMapper),
             sections: sectionsExport,
+            overflowSection: this.overflowSection || DEFAULT_OVERFLOW_SECTION,
             outline: outlineExport,
             guideline: this.guideline,
             reviewNotes: this.reviewNotes || '',
@@ -648,6 +767,184 @@
             + '\n</script>\n</body>\n</html>\n';
     };
 
+    Deck.prototype.removalReportData = function () {
+        /* Collect cards marked for removal (main deck + sections) and the
+           unmarked cards from non-main sections that could replace them.
+           Replacements are matched to cut candidates by card type. */
+        var cuts = [];
+        var candidates = [];
+        var self = this;
+
+        (this.cards || []).forEach(function (card) {
+            if (card && card.markedForRemoval) cuts.push({ card: card, section: '' });
+        });
+        Object.keys(this.sections || {}).forEach(function (sectionName) {
+            (self.sections[sectionName] || []).forEach(function (card) {
+                if (!card) return;
+                if (card.markedForRemoval) {
+                    cuts.push({ card: card, section: sectionName });
+                } else {
+                    candidates.push({ card: card, section: sectionName });
+                }
+            });
+        });
+
+        var groups = {};
+        cuts.forEach(function (entry) {
+            var key = getSectionKey(entry.card);
+            if (!groups[key]) groups[key] = { type: key, cuts: [], replacements: [] };
+            groups[key].cuts.push(entry);
+        });
+        candidates.forEach(function (entry) {
+            var key = getSectionKey(entry.card);
+            if (groups[key]) groups[key].replacements.push(entry);
+        });
+
+        var order = TYPE_ORDER.concat(['Other']);
+        var ordered = [];
+        order.forEach(function (typeName) {
+            if (groups[typeName]) ordered.push(groups[typeName]);
+        });
+        Object.keys(groups).forEach(function (typeName) {
+            if (order.indexOf(typeName) === -1) ordered.push(groups[typeName]);
+        });
+
+        function byName(a, b) {
+            return String(a.card.name || '').localeCompare(String(b.card.name || ''));
+        }
+
+        var replacementCount = 0;
+        ordered.forEach(function (group) {
+            group.cuts.sort(byName);
+            group.replacements.sort(byName);
+            replacementCount += group.replacements.length;
+        });
+
+        return {
+            groups: ordered,
+            cutCount: cuts.length,
+            replacementCount: replacementCount
+        };
+    };
+
+    Deck.prototype.toRemovalReportHTML = function (imgResolver) {
+        /* Self-contained removal / replacement report. Images are inlined by
+           the caller's imgResolver(size, scryfallId) -> data URI. */
+        var report = this.removalReportData();
+
+        function typeLine(card) {
+            if (card.type) return card.type;
+            var parts = [];
+            if (card.supertypes) parts.push(card.supertypes);
+            if (card.types) parts.push(card.types.replace(/,/g, ' '));
+            return parts.join(' ');
+        }
+
+        function tile(entry, role) {
+            var card = entry.card;
+            var uri = imgResolver ? imgResolver('normal', card.scryfallId) : '';
+            var img = uri
+                ? '<img class="card-img" src="' + escapeAttr(uri) + '" alt="' + escapeAttr(card.name || '') + '" loading="lazy">'
+                : '<div class="card-img placeholder">' + escapeHtml(card.name || 'Card image unavailable') + '</div>';
+            var mana = renderManaChips(card.manaCost || '');
+            var meta = typeLine(card);
+            var source = entry.section ? ' · ' + entry.section : '';
+            var badge = role === 'cut' ? 'Cut candidate' + source : 'Replacement' + source;
+            // The stylesheet targets `.badge.replace`; the tile class is
+            // `.card-tile.replacement`. Emit the badge class the CSS expects.
+            var badgeClass = role === 'cut' ? 'cut' : 'replace';
+            var note = card.note
+                ? '<div class="note"><span class="note-label">Note</span>' +
+                  escapeHtml(card.note).replace(/\n/g, '<br>') + '</div>'
+                : '';
+
+            return '<article class="card-tile ' + role + '">' +
+                img +
+                '<div class="card-body">' +
+                    '<h4>' + escapeHtml(card.name || '') + '</h4>' +
+                    (mana ? '<div class="mana">' + mana + '</div>' : '') +
+                    (meta ? '<div class="card-meta">' + escapeHtml(meta) + '</div>' : '') +
+                    '<span class="badge ' + badgeClass + '">' + escapeHtml(badge) + '</span>' +
+                    note +
+                '</div>' +
+            '</article>';
+        }
+
+        function countText(n, singular, plural) {
+            return n + ' ' + (n === 1 ? singular : plural);
+        }
+
+        var parts = [];
+        parts.push('<div class="report">');
+        parts.push('<header class="report-header">');
+        parts.push('<h1>' + escapeHtml((this.name || 'Deck') + ' — Removal & Replacement Report') + '</h1>');
+        parts.push('<div class="report-summary">' +
+            countText(report.cutCount, 'card', 'cards') + ' marked for removal · ' +
+            countText(report.replacementCount, 'potential replacement', 'potential replacements') +
+            ' in matching types · Hover a card image to enlarge it</div>');
+        parts.push('</header>');
+
+        if (!report.groups.length) {
+            parts.push('<p class="empty">No cards are marked for removal.</p>');
+        }
+
+        report.groups.forEach(function (group) {
+            var cutTiles = group.cuts.map(function (entry) {
+                return tile(entry, 'cut');
+            }).join('');
+            var replacementTiles = group.replacements.map(function (entry) {
+                return tile(entry, 'replacement');
+            }).join('');
+
+            parts.push('<section class="type-block">');
+            parts.push('<h2 class="type-title">' + escapeHtml(group.type) +
+                ' <span class="type-count">' +
+                countText(group.cuts.length, 'cut', 'cuts') + ' · ' +
+                countText(group.replacements.length, 'replacement', 'replacements') +
+                '</span></h2>');
+            parts.push('<div class="report-columns">');
+            parts.push('<div class="report-column cuts"><h3>Marked for removal</h3>' +
+                '<div class="card-list">' + cutTiles + '</div></div>');
+            parts.push('<div class="report-column replacements"><h3>Potential replacements</h3>' +
+                '<div class="card-list">' +
+                (replacementTiles || '<div class="empty">No potential replacements of this type.</div>') +
+                '</div></div>');
+            parts.push('</div></section>');
+        });
+
+        parts.push('</div>');
+        parts.push('<div class="card-image-preview" id="card-image-preview" aria-hidden="true">' +
+            '<img id="card-image-preview-img" alt="">' +
+        '</div>');
+        parts.push('<script>\n(function(){' +
+            'var preview=document.getElementById("card-image-preview");' +
+            'var image=document.getElementById("card-image-preview-img");' +
+            'if(!preview||!image)return;' +
+            'var cards=document.querySelectorAll("img.card-img");' +
+            'for(var i=0;i<cards.length;i++){' +
+                'cards[i].addEventListener("mouseenter",function(){' +
+                    'image.src=this.src;image.alt=this.alt||"";preview.classList.add("open");' +
+                '});' +
+                'cards[i].addEventListener("mouseleave",function(){' +
+                    'preview.classList.remove("open");' +
+                '});' +
+            '}' +
+            'document.addEventListener("keydown",function(e){' +
+                'if(e.key==="Escape")preview.classList.remove("open");' +
+            '});' +
+            'window.addEventListener("scroll",function(){preview.classList.remove("open");},true);' +
+        '})();\n<\/script>');
+
+        return '<!DOCTYPE html>\n<html lang="en">\n<head>\n' +
+            '<meta charset="UTF-8">\n' +
+            '<meta name="viewport" content="width=device-width, initial-scale=1.0">\n' +
+            '<title>' + escapeHtml((this.name || 'Deck') + ' — Removal & Replacement Report') + '</title>\n' +
+            '<style>\n' + REMOVAL_REPORT_CSS + '\n</style>\n' +
+            '</head>\n<body>\n' +
+            parts.join('\n') +
+            '\n</body>\n</html>\n';
+    };
+
     Deck.prototype.fromImport = function (data) {
         this.name = data.name || '';
         this.commander = data.commander || null;
@@ -658,6 +955,8 @@
         this.deckBrief = data.deckBrief || null;
         this.pricingStore = data.pricingStore || null;
         this.pricingSections = data.pricingSections || {};
+        this.overflowSection = data.overflowSection || DEFAULT_OVERFLOW_SECTION;
+        this._serverHash = data._contentHash || null;
         this.cards = (data.cards || []).map(function (c) {
             var card = Object.assign({}, c, {
                 quantity: parseInt(c.quantity, 10) || 1
@@ -666,10 +965,11 @@
             if (!card.note) card.note = '';
             return card;
         });
-        this.sections = {};
+        this.sections = Object.create(null);
         var sectionsData = data.sections || {};
         var self = this;
         Object.keys(sectionsData).forEach(function (key) {
+            if (isUnsafeSectionName(key)) return;
             self.sections[key] = (sectionsData[key] || []).map(function (c) {
                 var card = Object.assign({}, c, {
                     quantity: parseInt(c.quantity, 10) || 1
@@ -728,7 +1028,7 @@
     var saveTimer = null;
     var needsSave = false;
 
-    function saveDeckToServer(deck, useBeacon) {
+    function saveDeckToServer(deck, useBeacon, keepaliveOnly) {
         if (!deck.name) {
             updateSaveStatus('unsaved', 'Name your deck to save');
             return;
@@ -736,6 +1036,12 @@
         var exportData = deck.toExport();
         if (deck._savedName && deck._savedName !== deck.name) {
             exportData.previousName = deck._savedName;
+        }
+        // Send the last loaded/saved content hash so the server can reject a
+        // stale full-deck write instead of silently erasing a server-side
+        // add-card (or another tab's edit).
+        if (deck._serverHash) {
+            exportData.baseHash = deck._serverHash;
         }
         var payload = JSON.stringify(exportData);
 
@@ -758,14 +1064,22 @@
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: payload,
-            keepalive: !!useBeacon,
+            keepalive: !!(useBeacon || keepaliveOnly),
         })
-        .then(function (r) { return r.json(); })
-        .then(function (data) {
+        .then(function (r) {
+            return r.json().then(function (data) {
+                return { status: r.status, data: data };
+            });
+        })
+        .then(function (result) {
+            var data = result.data || {};
             if (data.success) {
                 deck._savedName = deck.name;
+                if (data.hash) deck._serverHash = data.hash;
                 updateSaveStatus('saved', 'Saved');
                 needsSave = false;
+            } else if (result.status === 409 && data.code === 'conflict') {
+                handleSaveConflict(data);
             } else {
                 updateSaveStatus('error', data.error || 'Save failed');
             }
@@ -773,6 +1087,30 @@
         .catch(function (e) {
             updateSaveStatus('error', 'Save failed');
         });
+    }
+
+    function handleSaveConflict(data) {
+        /* Optimistic concurrency: the server refused a stale full-deck write.
+           Offer the only safe resolution — reload the changed deck. */
+        needsSave = true;
+        updateSaveStatus('error', 'Deck changed elsewhere');
+        var reload = window.confirm(
+            'This deck was changed in another tab or page (for example, a card ' +
+            'added from Search). Reload the saved deck and discard your unsaved ' +
+            'changes?'
+        );
+        if (!reload) return;
+        if (data && data.deck) {
+            deck.fromImport(data.deck);
+            deck.name = data.deck.name || deck.name;
+            deck._savedName = deck.name;
+            deck._serverHash = data.hash || null;
+            needsSave = false;
+            renderAll();
+            updateSaveStatus('saved', 'Reloaded');
+        } else {
+            loadSavedDeckByName(deck.name);
+        }
     }
 
     function updateSaveStatus(state, text) {
@@ -836,7 +1174,7 @@
 
     /* ─── Tag State ─── */
     var tagCatalog = [];       // [{name, color}, ...] loaded from server
-    var currentGroupBy = 'type'; // 'type' | 'tag'
+    var currentGroupBy = 'type'; // 'type' | 'tag' | 'type-mv' | 'type-color'
 
     /* Tag color palette for custom tags (cycles through 12 colors) */
     var TAG_COLORS = [
@@ -887,10 +1225,16 @@
     }
 
     function showTagUI(show) {
-        var groupBar = $('#deck-group-toolbar');
-        var tagStats = $('#tag-stats');
-        if (groupBar) groupBar.hidden = !show;
-        if (tagStats) tagStats.hidden = !show;
+        // Grouping is always available (Type / Mana Value / Color); only the
+        // Tag group option depends on a tag catalog. The filter bar hides
+        // itself when the deck has no tagged cards.
+        var tagOption = document.querySelector('#deck-group-select option[value="tag"]');
+        if (tagOption) tagOption.disabled = !show;
+        if (!show && currentGroupBy === 'tag') {
+            currentGroupBy = 'type';
+            var sel = $('#deck-group-select');
+            if (sel) sel.value = 'type';
+        }
     }
 
     /* ── Tag Popover ─── */
@@ -899,6 +1243,7 @@
     function openTagPopover(uuid, event) {
         var card = deck.cards.find(function (c) { return c.uuid === uuid; });
         if (!card) return;
+        hideTagHoverPreview();
         closeTagPopover();
 
         activePopoverCard = uuid;
@@ -951,7 +1296,6 @@
                 }
                 renderTagFilterBar();
                 renderSections();
-                renderTagStats();
                 saveCurrentDeck();
             });
         });
@@ -975,7 +1319,6 @@
             openTagPopover(uuid, event);
             renderTagFilterBar();
             renderSections();
-            renderTagStats();
             saveCurrentDeck();
         }
 
@@ -1003,6 +1346,73 @@
         if (popover) popover.remove();
         activePopoverCard = null;
         document.removeEventListener('click', closeTagPopoverOnOutside);
+    }
+
+    /* ── Tag Hover Preview ─── */
+    function _ensureTagHoverPreview() {
+        var preview = document.getElementById('tag-hover-preview');
+        if (!preview) {
+            preview = document.createElement('div');
+            preview.id = 'tag-hover-preview';
+            preview.className = 'tag-hover-preview';
+            preview.hidden = true;
+            document.body.appendChild(preview);
+        }
+        return preview;
+    }
+
+    function showTagHoverPreview(btn) {
+        var peek = btn.querySelector('.card-tag-summary-peek');
+        if (!peek) return;
+
+        var preview = _ensureTagHoverPreview();
+        if (preview._tagBtn === btn && !preview.hidden) return;
+
+        preview.innerHTML = peek.innerHTML;
+        preview.hidden = false;
+        preview.style.visibility = 'hidden';
+        preview.style.left = '0px';
+        preview.style.top = '0px';
+
+        var rect = btn.getBoundingClientRect();
+        var left = Math.max(8, Math.min(rect.left, window.innerWidth - preview.offsetWidth - 8));
+        var top = rect.top - preview.offsetHeight - 8;
+        if (top < 8) top = rect.bottom + 8;
+        preview.style.left = left + 'px';
+        preview.style.top = top + 'px';
+        preview.style.visibility = 'visible';
+        preview._tagBtn = btn;
+    }
+
+    function hideTagHoverPreview() {
+        var preview = document.getElementById('tag-hover-preview');
+        if (!preview) return;
+        preview.hidden = true;
+        preview._tagBtn = null;
+    }
+
+    function initTagHoverPreview() {
+        document.addEventListener('pointerover', function (e) {
+            var btn = e.target.closest ? e.target.closest('.card-tag-btn.has-tags') : null;
+            if (btn) showTagHoverPreview(btn);
+        });
+        document.addEventListener('pointerout', function (e) {
+            var btn = e.target.closest ? e.target.closest('.card-tag-btn.has-tags') : null;
+            if (!btn) return;
+            if (e.relatedTarget && btn.contains(e.relatedTarget)) return;
+            hideTagHoverPreview();
+        });
+        document.addEventListener('focusin', function (e) {
+            var btn = e.target.closest ? e.target.closest('.card-tag-btn.has-tags') : null;
+            if (btn) showTagHoverPreview(btn);
+        });
+        document.addEventListener('focusout', function (e) {
+            var btn = e.target.closest ? e.target.closest('.card-tag-btn.has-tags') : null;
+            if (!btn) return;
+            if (e.relatedTarget && btn.contains(e.relatedTarget)) return;
+            hideTagHoverPreview();
+        });
+        window.addEventListener('scroll', hideTagHoverPreview, true);
     }
 
     /* ── Pricing ── */
@@ -1219,11 +1629,11 @@
         }
     }
 
-    /* ── Tag Filter Bar ─── */
+    /* ── Tag Legend / Filter Bar ─── */
     function renderTagFilterBar() {
-        // Rebuild the tag filter chips above the card list.
-        // Preserve active filters across the rebuild; renderAll calls this so
-        // counts stay fresh after add/remove.
+        // One merged legend + filter row. Each chip shows the tag's color,
+        // name and count, and toggles a filter. Preserve active filters across
+        // rebuilds; renderAll calls this so counts stay fresh.
         var el = $('#tag-filter-bar');
         if (!el) return;
 
@@ -1244,59 +1654,46 @@
         el.hidden = false;
         entries.sort(function (a, b) { return tagCounts[b] - tagCounts[a]; });
 
-        var html = '';
+        var html = '<span class="tag-filter-label">Tags</span>';
         entries.forEach(function (tagName) {
             var tag = findTagByName(tagName);
             var color = safeColor(tag ? tag.color : '#666');
             var active = activeTags[tagName] ? ' active' : '';
-            html += '<button class="tag-filter-chip' + active + '" data-tag="' + escapeAttr(tagName) + '" style="--tag-color:' + color + '">' +
-                escapeHtml(tagName) + ' ' + tagCounts[tagName] +
+            html += '<button class="tag-filter-chip' + active + '" data-tag="' + escapeAttr(tagName) + '" ' +
+                'style="--tag-color:' + color + '" title="Filter by ' + escapeAttr(tagName) + '">' +
+                '<span class="tag-filter-dot"></span>' +
+                '<span class="tag-filter-name">' + escapeHtml(tagName) + '</span>' +
+                '<span class="tag-filter-count">' + tagCounts[tagName] + '</span>' +
             '</button>';
         });
+        if (Object.keys(activeTags).length > 0) {
+            html += '<button class="tag-filter-clear" title="Clear tag filters">Clear</button>';
+        }
         el.innerHTML = html;
 
-        // Toggle filter on click
         el.querySelectorAll('.tag-filter-chip').forEach(function (chip) {
             chip.addEventListener('click', function () {
-                var tagName = this.dataset.tag;
                 this.classList.toggle('active');
                 renderSections();
-            });
-        });
-    }
-
-    /* ── Tag Stats ─── */
-    function renderTagStats() {
-        var el = $('#tag-stats');
-        if (!el) return;
-
-        var tagCounts = {};
-        deck.cards.forEach(function (card) {
-            (card.tags || []).forEach(function (t) {
-                tagCounts[t] = (tagCounts[t] || 0) + card.quantity;
+                renderTagFilterBar();
             });
         });
 
-        var entries = Object.keys(tagCounts);
-        if (entries.length === 0) { el.innerHTML = ''; return; }
-        entries.sort(function (a, b) { return tagCounts[b] - tagCounts[a]; });
-
-        var html = '';
-        entries.forEach(function (tagName, i) {
-            var tag = findTagByName(tagName);
-            var color = safeColor(tag ? tag.color : '#666');
-            html += '<span class="tag-stat-badge" style="background:' + color + '20;color:' + color + ';border:1px solid ' + color + '40">' +
-                escapeHtml(tagName) + ' ' + tagCounts[tagName] +
-            '</span>';
-        });
-
-        el.innerHTML = html;
+        var clearBtn = el.querySelector('.tag-filter-clear');
+        if (clearBtn) {
+            clearBtn.addEventListener('click', function () {
+                el.querySelectorAll('.tag-filter-chip.active').forEach(function (chip) {
+                    chip.classList.remove('active');
+                });
+                renderSections();
+                renderTagFilterBar();
+            });
+        }
     }
 
     /* ── Rendering ─── */
     function renderAll() {
         renderCommander();
-        renderTagStats();
         renderTagFilterBar();
         renderSections();
         renderCustomSections();
@@ -1310,6 +1707,7 @@
         updateHistoryLinks();
         updatePricingStoreSelect();
         updateSectionIncludeCheckboxes();
+        updateOverflowSelect();
         makeDeckCardRowsDraggable();
         initSectionDropZones();
         scheduleDeckAnalysis();
@@ -1322,7 +1720,11 @@
             cards: deck.cards,
             sections: deck.sections,
             guideline: deck.guideline,
-            outline: deck.outline
+            outline: deck.outline,
+            // Deck Doctor-owned intent must reach the live audit, otherwise the
+            // builder panel and /api/deck/compare use different Brief caps.
+            deckBrief: deck.deckBrief,
+            reviewNotes: deck.reviewNotes
         };
     }
 
@@ -1492,6 +1894,7 @@
     }
 
     function renderSections() {
+        hideTagHoverPreview();
         var container = $('#deck-sections');
         var emptyState = $('#deck-empty-state');
         if (!container) return;
@@ -1582,7 +1985,15 @@
                 var cards = groups[typeName];
                 if (!cards || cards.length === 0) return;
 
-                sortCardsForDisplay(cards);
+                var bodyHtml;
+                if (currentGroupBy === 'type-mv' || currentGroupBy === 'type-color') {
+                    bodyHtml = renderTypeSubgroups(cards, currentGroupBy);
+                } else {
+                    sortCardsForDisplay(cards);
+                    bodyHtml = cards.map(function (card) {
+                        return renderCardRow(card);
+                    }).join('');
+                }
 
                 var totalCount = cards.reduce(function (s, c) { return s + c.quantity; }, 0);
                 html += '<div class="deck-section" data-section="' + escapeAttr(typeName.toLowerCase()) + '">';
@@ -1591,11 +2002,7 @@
                     '<span class="deck-section-count">' + totalCount + '</span>' +
                     '<span class="deck-section-arrow">▼</span>' +
                 '</div>';
-                html += '<div class="deck-section-body">';
-                cards.forEach(function (card) {
-                    html += renderCardRow(card);
-                });
-                html += '</div></div>';
+                html += '<div class="deck-section-body">' + bodyHtml + '</div></div>';
             });
         }
 
@@ -1643,9 +2050,10 @@
 
     /* ── Custom Section Rendering ── */
     function renderCustomSections() {
+        hideTagHoverPreview();
         var container = $('#custom-sections');
         if (!container) return;
-        if (!deck.sections) deck.sections = {};
+        if (!deck.sections) deck.sections = Object.create(null);
 
         var sectionNames = Object.keys(deck.sections);
         if (sectionNames.length === 0) {
@@ -1693,20 +2101,9 @@
         // Like renderCardRow but with section-aware data attributes
         var isOffColor = isOffColorCard(card);
         var offColorClass = isOffColor ? ' card-off-color' : '';
+        var markedClass = card.markedForRemoval ? ' marked-for-removal' : '';
 
-        var tagBadges = '';
-        var cardTags = card.tags || [];
-        if (cardTags.length > 0) {
-            tagBadges = '<span class="card-tags">';
-            cardTags.forEach(function (t) {
-                var tag = findTagByName(t);
-                var color = safeColor(tag ? tag.color : '#666');
-                tagBadges += '<span class="card-tag-dot" style="background:' + color + '" title="' + escapeAttr(t) + '"></span>';
-            });
-            tagBadges += '</span>';
-        }
-
-        return '<div class="deck-card-row' + offColorClass + '" data-uuid="' + escapeAttr(card.uuid) + '" data-set-code="' + escapeAttr(card.setCode) + '" data-number="' + escapeAttr(card.number) + '" data-image-url="' + escapeAttr(card.imageUrl || '') + '" data-section-name="' + escapeAttr(sectionName) + '">' +
+        return '<div class="deck-card-row' + offColorClass + markedClass + '" data-uuid="' + escapeAttr(card.uuid) + '" data-set-code="' + escapeAttr(card.setCode) + '" data-number="' + escapeAttr(card.number) + '" data-image-url="' + escapeAttr(card.imageUrl || '') + '" data-section-name="' + escapeAttr(sectionName) + '">' +
             '<button class="qty-btn qty-plus" data-uuid="' + escapeAttr(card.uuid) + '" data-section="' + escapeAttr(sectionName) + '" data-delta="1" title="Increase quantity">+</button>' +
             '<button class="qty-btn qty-minus" data-uuid="' + escapeAttr(card.uuid) + '" data-section="' + escapeAttr(sectionName) + '" data-delta="-1" title="Decrease quantity">−</button>' +
             '<span class="card-quantity">' + card.quantity + '×</span>' +
@@ -1714,8 +2111,7 @@
             '<span class="card-name-text" title="' + escapeAttr(card.name) + '">' + escapeHtml(card.name) + '</span>' +
             '<span class="card-mana-cost">' + renderManaSymbols(card.manaCost || '') + '</span>' +
             '<span class="card-price">' + formatPrice(getCardPrice(card)) + '</span>' +
-            tagBadges +
-            '<button class="card-tag-btn" data-uuid="' + escapeAttr(card.uuid) + '" data-section="' + escapeAttr(sectionName) + '" title="Edit tags">🏷</button>' +
+            renderCardTagSummary(card, sectionName) +
             '<button class="card-remove-btn" data-uuid="' + escapeAttr(card.uuid) + '" data-section="' + escapeAttr(sectionName) + '" title="Remove">✕</button>' +
         '</div>';
     }
@@ -1799,6 +2195,7 @@
     function openTagPopoverForSection(uuid, sectionName, event) {
         var card = deck.sections[sectionName] ? deck.sections[sectionName].find(function (c) { return c.uuid === uuid; }) : null;
         if (!card) return;
+        hideTagHoverPreview();
         closeTagPopover();
 
         activePopoverCard = uuid;
@@ -1848,7 +2245,6 @@
                 renderTagFilterBar();
                 renderSections();
                 renderCustomSections();
-                renderTagStats();
                 saveCurrentDeck();
             });
         });
@@ -1870,7 +2266,6 @@
             renderTagFilterBar();
             renderSections();
             renderCustomSections();
-            renderTagStats();
             saveCurrentDeck();
         }
 
@@ -1884,24 +2279,61 @@
         }, 0);
     }
 
+    function renderCardTagSummary(card, sectionName) {
+        /* One fixed-width tag slot per row. It never grows with the number of
+           tags, keeps at least one tag name readable, and opens the tag editor
+           on click. The hover/focus peek lists every tag with its color. */
+        var tags = card.tags || [];
+        var sectionAttr = sectionName
+            ? ' data-section="' + escapeAttr(sectionName) + '"'
+            : '';
+        var names = tags.join(', ');
+        var title = tags.length ? 'Edit tags' : 'Add tags';
+        var ariaLabel = tags.length
+            ? 'Tags: ' + names + ' — click to edit'
+            : 'Add tags';
+
+        var inner = '';
+        var firstColor = '#666';
+        if (tags.length === 0) {
+            inner = '<span class="card-tag-summary-empty" aria-hidden="true">🏷</span>';
+        } else {
+            var firstTag = findTagByName(tags[0]);
+            firstColor = safeColor(firstTag ? firstTag.color : '#666');
+            inner = '<span class="card-tag-summary-main">' +
+                '<span class="card-tag-summary-dot"></span>' +
+                '<span class="card-tag-summary-label">' + escapeHtml(tags[0]) + '</span>' +
+                (tags.length > 1
+                    ? '<span class="card-tag-summary-more">+' + (tags.length - 1) + '</span>'
+                    : '') +
+            '</span>';
+
+            var peek = tags.map(function (tagName) {
+                var tag = findTagByName(tagName);
+                var color = safeColor(tag ? tag.color : '#666');
+                return '<span class="tag-peek-item">' +
+                    '<span class="tag-peek-dot" style="background:' + color + '"></span>' +
+                    '<span>' + escapeHtml(tagName) + '</span>' +
+                '</span>';
+            }).join('');
+            inner += '<span class="card-tag-summary-peek">' + peek + '</span>';
+        }
+
+        return '<button class="card-tag-btn card-tag-summary' +
+            (tags.length ? ' has-tags' : ' empty-tags') +
+            '" data-uuid="' + escapeAttr(card.uuid) + '"' + sectionAttr +
+            (tags.length ? ' style="--tag-color:' + firstColor + '"' : '') +
+            ' title="' + escapeAttr(title) + '" aria-label="' + escapeAttr(ariaLabel) + '">' +
+            inner +
+        '</button>';
+    }
+
     function renderCardRow(card) {
         var isOffColor = isOffColorCard(card);
         var offColorClass = isOffColor ? ' card-off-color' : '';
+        var markedClass = card.markedForRemoval ? ' marked-for-removal' : '';
 
-        // Tag badges
-        var tagBadges = '';
-        var cardTags = card.tags || [];
-        if (cardTags.length > 0) {
-            tagBadges = '<span class="card-tags">';
-            cardTags.forEach(function (t) {
-                var tag = findTagByName(t);
-                var color = safeColor(tag ? tag.color : '#666');
-                tagBadges += '<span class="card-tag-dot" style="background:' + color + '" title="' + escapeAttr(t) + '"></span>';
-            });
-            tagBadges += '</span>';
-        }
-
-        return '<div class="deck-card-row' + offColorClass + '" data-uuid="' + escapeAttr(card.uuid) + '" data-set-code="' + escapeAttr(card.setCode) + '" data-number="' + escapeAttr(card.number) + '" data-image-url="' + escapeAttr(card.imageUrl || '') + '">' +
+        return '<div class="deck-card-row' + offColorClass + markedClass + '" data-uuid="' + escapeAttr(card.uuid) + '" data-set-code="' + escapeAttr(card.setCode) + '" data-number="' + escapeAttr(card.number) + '" data-image-url="' + escapeAttr(card.imageUrl || '') + '">' +
             '<button class="qty-btn qty-plus" data-uuid="' + escapeAttr(card.uuid) + '" data-delta="1" title="Increase quantity">+</button>' +
             '<button class="qty-btn qty-minus" data-uuid="' + escapeAttr(card.uuid) + '" data-delta="-1" title="Decrease quantity">−</button>' +
             '<span class="card-quantity">' + card.quantity + '×</span>' +
@@ -1910,8 +2342,7 @@
             '<span class="card-name-text" title="' + escapeAttr(card.name) + '">' + escapeHtml(card.name) + '</span>' +
             '<span class="card-mana-cost">' + renderManaSymbols(card.manaCost || '') + '</span>' +
             '<span class="card-price">' + formatPrice(getCardPrice(card)) + '</span>' +
-            tagBadges +
-            '<button class="card-tag-btn" data-uuid="' + escapeAttr(card.uuid) + '" title="Edit tags">🏷</button>' +
+            renderCardTagSummary(card, '') +
             '<button class="card-remove-btn" data-uuid="' + escapeAttr(card.uuid) + '" title="Remove">✕</button>' +
         '</div>';
     }
@@ -1922,6 +2353,80 @@
             if (types.indexOf(TYPE_ORDER[i].toLowerCase()) !== -1) return TYPE_ORDER[i];
         }
         return 'Other';
+    }
+
+    var COLOR_GROUP_ORDER = ['White', 'Blue', 'Black', 'Red', 'Green', 'Multicolor', 'Colorless'];
+    var COLOR_GROUP_NAMES = {
+        W: 'White', U: 'Blue', B: 'Black', R: 'Red', G: 'Green'
+    };
+
+    function getManaValueGroup(card) {
+        var mv = parseInt(card && card.manaValue, 10);
+        if (isNaN(mv) || mv < 0) mv = 0;
+        return mv >= 7 ? '7+' : String(mv);
+    }
+
+    function compareManaValueGroups(a, b) {
+        if (a === '7+') return b === '7+' ? 0 : 1;
+        if (b === '7+') return -1;
+        return parseInt(a, 10) - parseInt(b, 10);
+    }
+
+    function getColorGroup(card) {
+        // Prefer printed card colors; fall back to color identity so lands and
+        // other colorless cards still land in a useful color group.
+        var raw = card ? String(card.colors || '').trim() : '';
+        if (!raw && card) raw = String(card.colorIdentity || '').trim();
+        var letters = raw.toUpperCase().match(/[WUBRG]/g) || [];
+        var unique = [];
+        letters.forEach(function (letter) {
+            if (unique.indexOf(letter) === -1) unique.push(letter);
+        });
+        if (unique.length === 0) return 'Colorless';
+        if (unique.length > 1) return 'Multicolor';
+        return COLOR_GROUP_NAMES[unique[0]] || 'Colorless';
+    }
+
+    function compareColorGroups(a, b) {
+        var ia = COLOR_GROUP_ORDER.indexOf(a);
+        var ib = COLOR_GROUP_ORDER.indexOf(b);
+        if (ia === -1) ia = COLOR_GROUP_ORDER.length;
+        if (ib === -1) ib = COLOR_GROUP_ORDER.length;
+        if (ia !== ib) return ia - ib;
+        return String(a).localeCompare(String(b));
+    }
+
+    function renderTypeSubgroups(cards, mode) {
+        /* Render a type section's body as secondary groups: mana value or
+           color. The chosen sort still applies inside each sub-group. */
+        var groupFn = mode === 'type-mv' ? getManaValueGroup : getColorGroup;
+        var groups = {};
+        cards.forEach(function (card) {
+            var key = groupFn(card);
+            if (!groups[key]) groups[key] = [];
+            groups[key].push(card);
+        });
+
+        var keys = Object.keys(groups).sort(
+            mode === 'type-mv' ? compareManaValueGroups : compareColorGroups
+        );
+        var html = '';
+        keys.forEach(function (key) {
+            var groupCards = groups[key];
+            sortCardsForDisplay(groupCards);
+            var totalCount = groupCards.reduce(function (sum, c) {
+                return sum + (c.quantity || 1);
+            }, 0);
+            var label = mode === 'type-mv' ? 'Mana Value ' + key : key;
+            html += '<div class="deck-subsection-header">' +
+                '<span>' + escapeHtml(label) + '</span>' +
+                '<span class="deck-subsection-count">' + totalCount + '</span>' +
+            '</div>';
+            groupCards.forEach(function (card) {
+                html += renderCardRow(card);
+            });
+        });
+        return html;
     }
 
     function sortCardsForDisplay(cards) {
@@ -2438,7 +2943,12 @@
                 // into an HTML class/attribute.
                 return escapeHtml(match);
             }
-            return '<span class="ms ms-' + cls + '"></span>';
+            // mana-font draws hybrid symbols as two half-glyphs; `ms-cost` is
+            // what combines them into one symbol. Without it {W/B} renders as
+            // two full symbols (so {1}{W/B}{W/B} looks like five pips).
+            var isSplit = /^[wubrgc]{2}$/.test(cls) || /^\d+[wubrgc]$/.test(cls);
+            return '<span class="ms ' + (isSplit ? 'ms-cost ' : '') +
+                'ms-' + cls + '"></span>';
         });
     }
 
@@ -2597,11 +3107,17 @@
         .catch(function (err) { callback(null, err.message); });
     }
 
-    function lookupCardByScryfallId(scryfallId, callback) {
+    function lookupCardByScryfallId(scryfallId, callback, cardName) {
+        // The local database keeps only the latest printing of each card, so a
+        // Scryfall image UUID often isn't an exact match. Sending the name from
+        // the dropped image lets the server resolve the card by name without
+        // needing a Scryfall API round-trip.
+        var body = { scryfallId: scryfallId };
+        if (cardName) body.name = cardName;
         fetch('/api/deck/lookup-by-uuid', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ scryfallId: scryfallId }),
+            body: JSON.stringify(body),
         })
         .then(function (r) { return r.json(); })
         .then(function (data) {
@@ -2639,7 +3155,9 @@
         fetchPrices(function () {
             renderAll();
         });
-        if (result.isCommander) {
+        if (result.overflow) {
+            showToast('Main deck full — added ' + cardData.name + ' to ' + result.section + '.', 3000);
+        } else if (result.isCommander) {
             showToast('Commander set: ' + cardData.name);
         } else {
             showToast('Added: ' + cardData.name);
@@ -3154,10 +3672,11 @@
         // Scryfall UUID fallback (external image / file drops)
         var scryfallId = _extractScryfallIdFromTransfer(dataTransfer);
         if (scryfallId) {
+            var droppedName = _extractCardNameFromTransfer(dataTransfer);
             lookupCardByScryfallId(scryfallId, function (card, err) {
                 if (err) { onComplete({ error: err }); return; }
                 finishCopy(card, targetSection, onComplete);
-            });
+            }, droppedName);
             return;
         }
 
@@ -3259,7 +3778,7 @@
             return;
         }
 
-        // Copy to main deck
+        // Copy to main deck (overflows to the configured section when full)
         var mainResult = deck.addCardTo99(card);
         if (mainResult.error) {
             onComplete({ error: mainResult.error });
@@ -3267,7 +3786,12 @@
         }
         renderAll();
         saveCurrentDeck();
-        onComplete({ ok: true, cardName: card.name });
+        onComplete({
+            ok: true,
+            cardName: card.name,
+            overflow: !!mainResult.overflow,
+            section: mainResult.section
+        });
     }
 
     /* ── Drop Zone ── */
@@ -3309,8 +3833,38 @@
         });
     }
 
+    function registerDropZone(element, reset) {
+        element.setAttribute('data-drop-zone', '');
+        element.__resetDropZone = reset;
+    }
+
+    function resetAllDropZones() {
+        // Nested drop zones stop propagation on drop, so the outer deck panel
+        // can otherwise keep its .drop-active class (and drag counter) forever.
+        $$('[data-drop-zone]').forEach(function (element) {
+            if (typeof element.__resetDropZone === 'function') {
+                element.__resetDropZone();
+            } else {
+                element.classList.remove('drop-active');
+            }
+        });
+    }
+
+    function initDropZoneCleanup() {
+        document.addEventListener('drop', resetAllDropZones, true);
+        document.addEventListener('dragend', resetAllDropZones, true);
+        window.addEventListener('dragleave', function (e) {
+            if (!e.relatedTarget) resetAllDropZones();
+        });
+        window.addEventListener('blur', resetAllDropZones);
+    }
+
     function setupDropZone(element, makeHandler) {
         var dragCounter = 0;
+        registerDropZone(element, function () {
+            dragCounter = 0;
+            element.classList.remove('drop-active');
+        });
 
         element.addEventListener('dragenter', function (e) {
             e.preventDefault();
@@ -3342,7 +3896,13 @@
                     showToast(result.error);
                     return;
                 }
-                if (result.moved) {
+                if (result.overflow) {
+                    showToast(
+                        'Main deck full — added ' + result.cardName + ' to ' +
+                        (result.section || DEFAULT_OVERFLOW_SECTION) + '.',
+                        3000
+                    );
+                } else if (result.moved) {
                     var fromLabel = result.from ? '"' + result.from + '"' : 'main deck';
                     var toLabel = result.to ? '"' + result.to + '"' : 'main deck';
                     showToast('Moved ' + result.cardName + ' from ' + fromLabel + ' to ' + toLabel);
@@ -3366,17 +3926,25 @@
     }
 
     function _extractScryfallIdFromTransfer(dataTransfer) {
-        // Try text/uri-list
-        var uri = dataTransfer.getData('text/uri-list');
-        if (uri) {
-            var id = _extractScryfallId(uri);
-            if (id) return id;
+        // Scryfall image URLs carry the printing UUID in the path. Prefer an ID
+        // found in an image URL so an unrelated UUID elsewhere in the drag
+        // payload can't win the plain-regex match.
+        var sources = [
+            dataTransfer.getData('text/uri-list'),
+            dataTransfer.getData('text/html'),
+            dataTransfer.getData('text/plain')
+        ];
+        for (var i = 0; i < sources.length; i++) {
+            if (!sources[i]) continue;
+            var imgMatch = sources[i].match(
+                /cards\.scryfall\.io\/[^"'\s]*?\/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})/i
+            );
+            if (imgMatch) return imgMatch[1];
         }
-        // Try text/html
-        var html = dataTransfer.getData('text/html');
-        if (html) {
-            var id2 = _extractScryfallId(html);
-            if (id2) return id2;
+        for (var j = 0; j < sources.length; j++) {
+            if (!sources[j]) continue;
+            var id = _extractScryfallId(sources[j]);
+            if (id) return id;
         }
         // Try file names
         if (dataTransfer.files && dataTransfer.files.length > 0) {
@@ -3384,6 +3952,43 @@
             if (id3) return id3;
         }
         return null;
+    }
+
+    function _cleanDroppedCardName(value) {
+        if (!value) return '';
+        return String(value)
+            .replace(/<[^>]*>/g, ' ')
+            .replace(/&amp;/g, '&')
+            .replace(/&quot;/g, '"')
+            .replace(/&#39;/g, "'")
+            .replace(/&lt;/g, '<')
+            .replace(/&gt;/g, '>')
+            .replace(/\s+/g, ' ')
+            .trim()
+            // Scryfall image titles look like "Lightning Bolt (The Zeta Set #184)".
+            .replace(/\s+\([^()]*(?:#\d+)[^()]*\)\s*$/, '')
+            .trim();
+    }
+
+    function _extractCardNameFromTransfer(dataTransfer) {
+        // Browser drags from Scryfall include the image's alt/title text, which
+        // is the card name plus a "(Set #number)" suffix. This is only a hint
+        // for the UUID fallback; failure is harmless.
+        var html = dataTransfer.getData('text/html');
+        if (html) {
+            var imgTag = html.match(/<img\b[^>]*>/i);
+            var tag = imgTag ? imgTag[0] : html;
+            var attr = tag.match(/(?:alt|title)\s*=\s*["']([^"']*)["']/i);
+            if (attr) {
+                var name = _cleanDroppedCardName(attr[1]);
+                if (name) return name;
+            }
+        }
+        var plain = dataTransfer.getData('text/plain');
+        if (plain && plain.indexOf('://') === -1 && plain.indexOf('<') === -1) {
+            return _cleanDroppedCardName(plain);
+        }
+        return '';
     }
 
     /* ─── Global: make .card-cell draggable everywhere ─── */
@@ -3502,9 +4107,68 @@
                     });
                 }
 
+                function exportRemovalReport() {
+                    var report = deck.removalReportData();
+                    if (report.cutCount === 0) {
+                        showToast('Mark at least one card for removal first.');
+                        return;
+                    }
+
+                    exportBtn.disabled = true;
+                    showToast('Generating removal report…');
+
+                    var jobs = [];
+                    var seen = {};
+                    function addJob(card) {
+                        if (!card || !card.scryfallId) return;
+                        var key = 'normal:' + card.scryfallId;
+                        if (seen[key]) return;
+                        seen[key] = true;
+                        var url = card.imageUrl ||
+                            '/img/normal/front/' + card.scryfallId[0] + '/' +
+                            card.scryfallId[1] + '/' + card.scryfallId + '.jpg';
+                        jobs.push({ key: key, url: url });
+                    }
+                    report.groups.forEach(function (group) {
+                        group.cuts.forEach(function (entry) { addJob(entry.card); });
+                        group.replacements.forEach(function (entry) { addJob(entry.card); });
+                    });
+
+                    Promise.all(jobs.map(function (job) {
+                        return _fetchAsDataURI(job.url).then(function (dataURI) {
+                            return { key: job.key, dataURI: dataURI };
+                        }).catch(function () {
+                            return { key: job.key, dataURI: '' };
+                        });
+                    })).then(function (results) {
+                        var map = {};
+                        results.forEach(function (r) { if (r && r.dataURI) map[r.key] = r.dataURI; });
+
+                        var html = deck.toRemovalReportHTML(function (size, scryfallId) {
+                            return map[size + ':' + scryfallId] || '';
+                        });
+                        var blob = new Blob([html], { type: 'text/html' });
+                        var url = URL.createObjectURL(blob);
+                        var a = document.createElement('a');
+                        a.href = url;
+                        var fileName = (deck.name || 'deck').replace(/[^a-zA-Z0-9]/g, '-').toLowerCase();
+                        a.download = fileName + '-removal-report.html';
+                        document.body.appendChild(a);
+                        a.click();
+                        document.body.removeChild(a);
+                        URL.revokeObjectURL(url);
+                        showToast('Removal report exported as ' + a.download);
+                    }).catch(function () {
+                        showToast('Removal report export failed.');
+                    }).then(function () {
+                        exportBtn.disabled = false;
+                    });
+                }
+
                 var rect = exportBtn.getBoundingClientRect();
                 ContextMenu.show(rect.left, rect.bottom + 4, [
                     { label: 'Presentation HTML', action: exportPresentation },
+                    { label: 'Removal / Replacement HTML', action: exportRemovalReport },
                     { label: 'Text (Moxfield / Archidekt)', action: exportText },
                     { label: 'JSON (backup)', action: exportJson }
                 ]);
@@ -3764,10 +4428,26 @@
             }
 
             ContextMenu.show(e.clientX, e.clientY, [
+                {
+                    label: card.markedForRemoval ? 'Clear removal mark' : 'Mark for removal',
+                    action: function () { toggleRemovalMark(uuid, sourceSection, card); }
+                },
+                { type: 'sep' },
                 { label: 'Note', action: function () { openNoteEditor(uuid, sourceSection); } },
                 { label: 'Move to', children: targets }
             ]);
         });
+
+        function toggleRemovalMark(uuid, sectionName, card) {
+            var marked = !card.markedForRemoval;
+            var result = deck.setRemovalMark(uuid, sectionName, marked);
+            if (result.error) { showToast(result.error); return; }
+            renderAll();
+            saveCurrentDeck();
+            showToast(marked
+                ? 'Marked for removal: ' + card.name
+                : 'Cleared removal mark: ' + card.name);
+        }
 
         function onMoveResult(result) {
             if (!result) return;
@@ -3850,7 +4530,44 @@
         sel.addEventListener('change', function () {
             currentGroupBy = sel.value;
             renderSections();
-            renderTagStats();
+        });
+    }
+
+    /* ─── Overflow Section Select ─── */
+    function updateOverflowSelect() {
+        var sel = $('#deck-overflow-select');
+        if (!sel) return;
+
+        var names = [DEFAULT_OVERFLOW_SECTION];
+        Object.keys(deck.sections || {}).forEach(function (name) {
+            if (names.indexOf(name) === -1) names.push(name);
+        });
+        names.sort(function (a, b) {
+            if (a === DEFAULT_OVERFLOW_SECTION) return -1;
+            if (b === DEFAULT_OVERFLOW_SECTION) return 1;
+            return a.localeCompare(b);
+        });
+
+        var selected = deck.overflowSection || DEFAULT_OVERFLOW_SECTION;
+        if (names.indexOf(selected) === -1) {
+            // The selected section was deleted; fall back to the default.
+            selected = DEFAULT_OVERFLOW_SECTION;
+            deck.overflowSection = selected;
+        }
+
+        var html = names.map(function (name) {
+            return '<option value="' + escapeAttr(name) + '">' + escapeHtml(name) + '</option>';
+        }).join('');
+        if (sel.innerHTML !== html) sel.innerHTML = html;
+        sel.value = selected;
+    }
+
+    function initOverflowSelect() {
+        var sel = $('#deck-overflow-select');
+        if (!sel) return;
+        sel.addEventListener('change', function () {
+            deck.overflowSection = sel.value || DEFAULT_OVERFLOW_SECTION;
+            saveCurrentDeck();
         });
     }
 
@@ -4387,10 +5104,11 @@
 
         var scryfallId = _extractScryfallIdFromTransfer(dataTransfer);
         if (scryfallId) {
+            var droppedName = _extractCardNameFromTransfer(dataTransfer);
             lookupCardByScryfallId(scryfallId, function (card, err) {
                 if (err) { onComplete({ error: err }); return; }
                 addCard(card);
-            });
+            }, droppedName);
             return;
         }
 
@@ -4430,6 +5148,10 @@
         if (!zone) return;
 
         var dragCounter = 0;
+        registerDropZone(zone, function () {
+            dragCounter = 0;
+            zone.classList.remove('drop-active');
+        });
 
         function showError(msg) {
             if (!errorEl) return;
@@ -4463,11 +5185,12 @@
 
             if (scryfallId) {
                 if (loading) loading.hidden = false;
+                var droppedName = _extractCardNameFromTransfer(e.dataTransfer);
                 lookupCardByScryfallId(scryfallId, function (card, err) {
                     if (loading) loading.hidden = true;
                     if (err) { showError(err); return; }
                     onFound(card);
-                });
+                }, droppedName);
             } else {
                 showError('Could not identify a Magic card from that image. Try searching by name.');
             }
@@ -4728,8 +5451,8 @@
         $$('.section-preset-btn').forEach(function (btn) {
             btn.addEventListener('click', function () {
                 var name = this.dataset.name;
-                if (!deck.sections) deck.sections = {};
-                if (deck.sections.hasOwnProperty(name)) {
+                if (!deck.sections) deck.sections = Object.create(null);
+                if (hasOwn(deck.sections, name)) {
                     showToast('Section "' + name + '" already exists.');
                     return;
                 }
@@ -4966,7 +5689,7 @@
             var section = event.section && event.section !== 'main' ? ' · ' + event.section : '';
             return '<div class="history-event-row">' +
                 '<div><strong>' + escapeHtml(action + ' ' + card) + '</strong>' +
-                '<div class="history-event-meta">' + escapeHtml(historyDate(event.timestamp)) + section + '</div></div>' +
+                '<div class="history-event-meta">' + escapeHtml(historyDate(event.timestamp)) + escapeHtml(section) + '</div></div>' +
                 '<span class="history-event-meta">' + escapeHtml(event.quantity || 1) + '</span>' +
             '</div>';
         }).join('');
@@ -4975,10 +5698,12 @@
     function snapshotDeckVersion() {
         if (!deck.name) { historyStatus('Save the deck first.', 'error'); return; }
         historyStatus('Saving snapshot…');
+        // Snapshot the live editor state, not the possibly-stale on-disk save
+        // (autosave is debounced). The server accepts a full deck object.
         fetch('/api/deck/versions/snapshot', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ name: deck.name })
+            body: JSON.stringify({ name: deck.name, deck: deck.toExport() })
         }).then(function (r) { return r.json(); }).then(function (data) {
             if (data.error) throw new Error(data.error);
             if (!data.success) { historyStatus('No snapshot created (' + data.reason + ').', 'error'); return; }
@@ -4990,6 +5715,10 @@
     function restoreVersion(filename) {
         if (!deck.name) return;
         if (!window.confirm('Restore this version? The current deck will be snapshotted first.')) return;
+        // A pending debounced save would fire after the restore write and
+        // overwrite the restored file. Cancel it before the request.
+        if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
+        needsSave = false;
         fetch('/api/deck/versions/restore', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -5015,17 +5744,45 @@
                 var html = '<h4>Current deck vs snapshot</h4>' +
                     '<div>+' + escapeHtml(s.added || 0) + ' added · −' +
                     escapeHtml(s.removed || 0) + ' removed · ' +
-                    escapeHtml(s.changed || 0) + ' quantity changes</div>';
-                function list(title, items, mode) {
+                    escapeHtml(s.changed || 0) + ' quantity changes' +
+                    (s.moved ? ' · ' + escapeHtml(s.moved) + ' section moves' : '') +
+                    (s.marked ? ' · ' + escapeHtml(s.marked) + ' removal marks' : '') +
+                    (s.retagged ? ' · ' + escapeHtml(s.retagged) + ' tag changes' : '') +
+                    (s.notes ? ' · ' + escapeHtml(s.notes) + ' note changes' : '') +
+                    (s.printing ? ' · ' + escapeHtml(s.printing) + ' printing swaps' : '') +
+                    '</div>';
+                function list(title, items, formatter) {
                     if (!items || !items.length) return '';
                     return '<h4>' + escapeHtml(title) + '</h4><ul>' + items.map(function (item) {
-                        var suffix = mode === 'changed' ? ' (' + item.from + ' → ' + item.to + ')' : '';
-                        return '<li>' + escapeHtml(item.name) + suffix + '</li>';
+                        return '<li>' + escapeHtml(item.name) + ' ' +
+                            formatter(item) + '</li>';
                     }).join('') + '</ul>';
                 }
-                html += list('Only in current', c.removed, 'removed');
-                html += list('Only in snapshot', c.added, 'added');
-                html += list('Quantity changes', c.changed, 'changed');
+                html += list('Only in current', c.removed, function () { return ''; });
+                html += list('Only in snapshot', c.added, function () { return ''; });
+                html += list('Quantity changes', c.changed, function (item) {
+                    return '(' + escapeHtml(item.from) + ' → ' + escapeHtml(item.to) + ')';
+                });
+                html += list('Section moves', c.moves, function (item) {
+                    return '(' + escapeHtml(item.from) + ' → ' + escapeHtml(item.to) + ')';
+                });
+                html += list('Removal marks', c.marked, function (item) {
+                    return '(' + (item.from ? 'marked' : 'unmarked') + ' → ' +
+                        (item.to ? 'marked' : 'unmarked') + ')';
+                });
+                html += list('Tag changes', c.retagged, function (item) {
+                    return '(' + escapeHtml((item.from || []).join(', ') || 'none') + ' → ' +
+                        escapeHtml((item.to || []).join(', ') || 'none') + ')';
+                });
+                html += list('Note changes', c.notes, function (item) {
+                    return '(' + escapeHtml(item.from || 'none') + ' → ' +
+                        escapeHtml(item.to || 'none') + ')';
+                });
+                html += list('Printing swaps', c.printing, function (item) {
+                    var from = (item.from && (item.from.setCode + ' ' + item.from.number)) || '?';
+                    var to = (item.to && (item.to.setCode + ' ' + item.to.number)) || '?';
+                    return '(' + escapeHtml(from) + ' → ' + escapeHtml(to) + ')';
+                });
                 diffEl.innerHTML = html;
                 diffEl.hidden = false;
             }).catch(function (err) { historyStatus(err.message, 'error'); });
@@ -5036,9 +5793,11 @@
         initPanelCollapse();
         initSearch();
         initDropZones();
+        initDropZoneCleanup();
         initButtons();
         initSortSelect();
         initGroupSelect();
+        initOverflowSelect();
         initQuickAdd();
         initSectionManagement();
         initGuideline();
@@ -5057,6 +5816,7 @@
         enableGlobalDrag();
         enableCardPanelAddToDeck();
         initCardContextMenus();
+        initTagHoverPreview();
 
         // Listen for eval data from embedded Commander Eval iframe
         window.addEventListener('message', function (e) {
@@ -5123,16 +5883,20 @@
             if (needsSave && deck.name) {
                 saveDeckToServer(deck, true);  // fire-and-forget via sendBeacon
             }
-            flushHistory(); // fire-and-forget history events
+            flushHistory(true); // fire-and-forget history events
         });
 
         // Also flush on visibility change (tab close / mobile background)
         window.addEventListener('visibilitychange', function () {
             if (document.visibilityState === 'hidden') {
                 if (needsSave && deck.name) {
-                    saveDeckToServer(deck, true);
+                    // Use a keepalive fetch (not sendBeacon) so, if the page
+                    // stays alive, the response's content hash updates the
+                    // optimistic-concurrency token. beforeunload still uses
+                    // the beacon fallback for a real close.
+                    saveDeckToServer(deck, false, true);
                 }
-                flushHistory(); // fire-and-forget history events
+                flushHistory(true); // fire-and-forget history events
             }
         });
 

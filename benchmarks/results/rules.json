@@ -1,0 +1,353 @@
+{
+  "label": "rules",
+  "summary": {
+    "questions": 20,
+    "recall_at_5": 0.8,
+    "mrr": 0.5642,
+    "exact_hit_rate": 1.0
+  },
+  "questions": [
+    {
+      "id": "r01",
+      "question": "how many cards in a Commander deck",
+      "expected": [
+        "903.5a"
+      ],
+      "retrieved": [
+        "702.124b",
+        "903.13f",
+        "903.5a",
+        "100.5",
+        "729.2a"
+      ],
+      "recall_at_5": 1.0,
+      "rr": 0.3333,
+      "exact_hit": true
+    },
+    {
+      "id": "r02",
+      "question": "can I respond after blockers are declared",
+      "expected": [
+        "509.2",
+        "509.3"
+      ],
+      "retrieved": [
+        "506.8b",
+        "703.4j",
+        "508.8",
+        "509.1",
+        "802.4"
+      ],
+      "recall_at_5": 0.0,
+      "rr": 0.0,
+      "exact_hit": true
+    },
+    {
+      "id": "r03",
+      "question": "what does deathtouch do to trample damage",
+      "expected": [
+        "702.2b",
+        "702.2c",
+        "702.2d",
+        "702.19a",
+        "702.19b"
+      ],
+      "retrieved": [
+        "702.2d",
+        "702.19a",
+        "702.19d",
+        "702.19c",
+        "702.2c"
+      ],
+      "recall_at_5": 1.0,
+      "rr": 1.0,
+      "exact_hit": true
+    },
+    {
+      "id": "r04",
+      "question": "legend rule",
+      "expected": [
+        "704.5j"
+      ],
+      "retrieved": [
+        "205.4d",
+        "704.5j",
+        "306.4"
+      ],
+      "recall_at_5": 1.0,
+      "rr": 0.5,
+      "exact_hit": true
+    },
+    {
+      "id": "r05",
+      "question": "what is suspend",
+      "expected": [
+        "702.62"
+      ],
+      "retrieved": [
+        "702.62b",
+        "702.62",
+        "116.2f",
+        "701.56a",
+        "702.62a"
+      ],
+      "recall_at_5": 1.0,
+      "rr": 0.5,
+      "exact_hit": true
+    },
+    {
+      "id": "r06",
+      "question": "how does trample assign combat damage",
+      "expected": [
+        "702.19b"
+      ],
+      "retrieved": [
+        "702.19a",
+        "702.19c",
+        "702.19f",
+        "702.19b",
+        "702.19e"
+      ],
+      "recall_at_5": 1.0,
+      "rr": 0.25,
+      "exact_hit": true
+    },
+    {
+      "id": "r07",
+      "question": "when do I draw a card during my turn",
+      "expected": [
+        "504.1",
+        "121.1"
+      ],
+      "retrieved": [
+        "121.2b",
+        "504.1",
+        "121.2c",
+        "805.6a",
+        "121.1"
+      ],
+      "recall_at_5": 1.0,
+      "rr": 0.5,
+      "exact_hit": true
+    },
+    {
+      "id": "r08",
+      "question": "can I cast an instant on my opponent's turn",
+      "expected": [
+        "117.1a",
+        "117.1b"
+      ],
+      "retrieved": [
+        "304.5",
+        "304.1",
+        "602.5e",
+        "205.4e",
+        "508.7c"
+      ],
+      "recall_at_5": 0.0,
+      "rr": 0.0,
+      "exact_hit": true
+    },
+    {
+      "id": "r09",
+      "question": "what is summoning sickness",
+      "expected": [
+        "302.6"
+      ],
+      "retrieved": [
+        "302.6"
+      ],
+      "recall_at_5": 1.0,
+      "rr": 1.0,
+      "exact_hit": true
+    },
+    {
+      "id": "r10",
+      "question": "how many commanders can I have",
+      "expected": [
+        "903.3"
+      ],
+      "retrieved": [
+        "903.9",
+        "903.8",
+        "CMDR.004",
+        "729.2c",
+        "727.5a"
+      ],
+      "recall_at_5": 0.0,
+      "rr": 0.0,
+      "exact_hit": true
+    },
+    {
+      "id": "r11",
+      "question": "commander damage 21",
+      "expected": [
+        "903.10a"
+      ],
+      "retrieved": [
+        "CMDR.005",
+        "704.6c",
+        "702.124d",
+        "104.3j",
+        "903.10a"
+      ],
+      "recall_at_5": 1.0,
+      "rr": 0.2,
+      "exact_hit": true
+    },
+    {
+      "id": "r12",
+      "question": "what is prowess",
+      "expected": [
+        "702.108"
+      ],
+      "retrieved": [
+        "702.108a",
+        "702.108",
+        "702.108b"
+      ],
+      "recall_at_5": 1.0,
+      "rr": 0.5,
+      "exact_hit": true
+    },
+    {
+      "id": "r13",
+      "question": "what does flying do",
+      "expected": [
+        "702.9",
+        "702.9b"
+      ],
+      "retrieved": [
+        "702.9b",
+        "702.17b",
+        "702.9",
+        "702.9a",
+        "702.9c"
+      ],
+      "recall_at_5": 1.0,
+      "rr": 1.0,
+      "exact_hit": true
+    },
+    {
+      "id": "r14",
+      "question": "what is double strike",
+      "expected": [
+        "702.4"
+      ],
+      "retrieved": [
+        "702.4",
+        "702.4b",
+        "702.7b",
+        "510.4",
+        "702.4e"
+      ],
+      "recall_at_5": 1.0,
+      "rr": 1.0,
+      "exact_hit": true
+    },
+    {
+      "id": "r15",
+      "question": "what happens when a creature dies",
+      "expected": [
+        "700.4"
+      ],
+      "retrieved": [
+        "712.21",
+        "700.4",
+        "712.21c",
+        "701.66a",
+        "113.6k"
+      ],
+      "recall_at_5": 1.0,
+      "rr": 0.5,
+      "exact_hit": true
+    },
+    {
+      "id": "r16",
+      "question": "what is a state-based action",
+      "expected": [
+        "704.1"
+      ],
+      "retrieved": [
+        "704.1",
+        "116.1",
+        "117.5",
+        "704.8",
+        "702.16d"
+      ],
+      "recall_at_5": 1.0,
+      "rr": 1.0,
+      "exact_hit": true
+    },
+    {
+      "id": "r17",
+      "question": "what is partner",
+      "expected": [
+        "702.124",
+        "702.124a",
+        "702.124i"
+      ],
+      "retrieved": [
+        "702.124i",
+        "702.124n",
+        "702.124a",
+        "702.124f",
+        "702.124h"
+      ],
+      "recall_at_5": 1.0,
+      "rr": 1.0,
+      "exact_hit": true
+    },
+    {
+      "id": "r18",
+      "question": "what is a token",
+      "expected": [
+        "111.1"
+      ],
+      "retrieved": [
+        "111.10f",
+        "111.10b",
+        "111.10c",
+        "111.13",
+        "111.10a"
+      ],
+      "recall_at_5": 0.0,
+      "rr": 0.0,
+      "exact_hit": true
+    },
+    {
+      "id": "r19",
+      "question": "how many cards in a constructed deck",
+      "expected": [
+        "100.2a"
+      ],
+      "retrieved": [
+        "100.2a",
+        "903.12b",
+        "717.2a",
+        "201.3b",
+        "100.2d"
+      ],
+      "recall_at_5": 1.0,
+      "rr": 1.0,
+      "exact_hit": true
+    },
+    {
+      "id": "r20",
+      "question": "how many cards in a limited deck",
+      "expected": [
+        "100.2b"
+      ],
+      "retrieved": [
+        "100.2b",
+        "100.4b",
+        "100.4a",
+        "717.2b",
+        "100.4c"
+      ],
+      "recall_at_5": 1.0,
+      "rr": 1.0,
+      "exact_hit": true
+    }
+  ]
+}

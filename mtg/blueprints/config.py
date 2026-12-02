@@ -3,18 +3,21 @@
 import os
 import json
 import threading
-import signal
 import subprocess
 import time
-import traceback
 
 from urllib.parse import urlparse
 
-from flask import Blueprint, render_template, request, session, redirect, url_for, jsonify, abort
+from flask import (
+    Blueprint, render_template, request, session, redirect, url_for, jsonify,
+    abort, current_app,
+)
 
+from mtg import chat_store
 from mtg.shared import get_db, resolve_bind_path, DATABASE, db_path
 from mtg.csrf import csrf_ok
 from mtg.prompts import (
+    CHAT_SYSTEM_PROMPT,
     COMMANDER_SYSTEM_PROMPT,
     DEEPDIVE_SYSTEM_PROMPT,
     DECK_REVIEW_SYSTEM_PROMPT,
@@ -23,7 +26,7 @@ from mtg.prompts import (
 from mtg.prompt_store import get_prompts, save_prompt
 from mtg.mcp_control import (
     MCP_SSE_PORT, MCPO_PORT, MCP_HOST, MCP_DISPLAY_HOST,
-    port_alive, restart_mcp,
+    port_alive, restart_mcp, stop_pid, wait_for_pid_restart,
 )
 
 config_bp = Blueprint("config", __name__, url_prefix="/config")
@@ -83,6 +86,11 @@ def config_page():
             save_prompt("verify_prompt", request.form.get("verify_prompt", ""))
         if request.form.get("save_review_prompt") == "1":
             save_prompt("review_prompt", request.form.get("review_prompt", ""))
+        if request.form.get("save_chat_prompt") == "1":
+            chat_prompt_value = request.form.get("chat_prompt", "").strip()
+            if chat_prompt_value == CHAT_SYSTEM_PROMPT.strip():
+                chat_prompt_value = ""
+            chat_store.set_setting("chat_prompt", chat_prompt_value)
         # Search Logic config
         if request.form.get("save_search_logic") == "1":
             similar_method = request.form.get("similar_method", "").strip()
@@ -121,6 +129,7 @@ def config_page():
     deepdive_prompt = prompts.get("deepdive_prompt", "")
     verify_prompt = prompts.get("verify_prompt", "")
     review_prompt = prompts.get("review_prompt", "")
+    chat_prompt = chat_store.get_setting("chat_prompt", "")
     similar_method = session.get("similar_method", "embed")
     eval_similar_method = session.get("eval_similar_method", "embed")
     pricing_store = session.get("pricing_store") or os.environ.get("PRICING_STORE", "usd")
@@ -157,6 +166,7 @@ def config_page():
                            deepdive_prompt=deepdive_prompt,
                            verify_prompt=verify_prompt,
                            review_prompt=review_prompt,
+                           chat_prompt=chat_prompt,
                            similar_method=similar_method,
                            eval_similar_method=eval_similar_method,
                            pricing_store=pricing_store,
@@ -165,6 +175,7 @@ def config_page():
                            default_deepdive_prompt=DEEPDIVE_SYSTEM_PROMPT,
                            default_verify_prompt=VERIFY_SYSTEM_PROMPT,
                            default_review_prompt=DECK_REVIEW_SYSTEM_PROMPT,
+                           default_chat_prompt=CHAT_SYSTEM_PROMPT,
                            last_ingest=last_ingest,
                            db_card_count=db_card_count,
                            embed_status=embed_status,
@@ -236,37 +247,50 @@ def mcp_restart():
             os.path.join(script_dir, ".mcp_server.pid"),
             os.path.join(script_dir, ".mcp_server.log"),
         )
-        # Restart MCPO by killing it and letting docker-entrypoint.sh re-spawn it
+        # Restart MCPO. In Docker the entrypoint owns the child and refreshes
+        # .mcpo.pid after restarting it; spawning here as well would duplicate
+        # the proxy (the old process still holds the port).
         mcpo_pid_file = os.path.join(script_dir, ".mcpo.pid")
-        try:
-            with open(mcpo_pid_file) as f:
-                old = int(f.read().strip())
-            os.kill(old, signal.SIGTERM)
-            time.sleep(0.5)
-        except (FileNotFoundError, ValueError, ProcessLookupError, OSError):
-            pass
-        mcpo_bin = os.path.join(script_dir, "venv", "bin", "mcpo")
-        if not os.path.isfile(mcpo_bin):
-            found = _shutil.which("mcpo")
-            if not found:
-                return jsonify({"success": False, "error": "mcpo not installed. Run: pip install mcpo"}), 500
-            mcpo_bin = found
-        mcpo_log = os.path.join(script_dir, ".mcpo.log")
-        proc = subprocess.Popen(
-            [mcpo_bin, "--type", "sse", "--port", str(MCPO_PORT),
-             "--name", "mtg-search", "--",
-             f"http://127.0.0.1:{MCP_SSE_PORT}/sse"],
-            cwd=script_dir,
-            stdout=open(mcpo_log, "a"),
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
-        )
-        with open(mcpo_pid_file, "w") as f:
-            f.write(str(proc.pid))
+        supervised = os.environ.get("MCP_SUPERVISED") == "1"
+        old_mcpo = stop_pid(mcpo_pid_file)
+        mcpo_pid = None
+        if supervised:
+            if old_mcpo:
+                time.sleep(0.5)
+            mcpo_pid = wait_for_pid_restart(
+                mcpo_pid_file, old_mcpo, MCPO_PORT
+            )
+            if not mcpo_pid:
+                raise RuntimeError(
+                    "The container supervisor did not restart MCPO. "
+                    "Check the container logs and .mcpo.pid."
+                )
+        else:
+            if old_mcpo:
+                time.sleep(0.5)
+            mcpo_bin = os.path.join(script_dir, "venv", "bin", "mcpo")
+            if not os.path.isfile(mcpo_bin):
+                found = _shutil.which("mcpo")
+                if not found:
+                    return jsonify({"success": False, "error": "mcpo not installed. Run: pip install mcpo"}), 500
+                mcpo_bin = found
+            mcpo_log = os.path.join(script_dir, ".mcpo.log")
+            proc = subprocess.Popen(
+                [mcpo_bin, "--type", "sse", "--port", str(MCPO_PORT),
+                 "--name", "mtg-search", "--",
+                 f"http://127.0.0.1:{MCP_SSE_PORT}/sse"],
+                cwd=script_dir,
+                stdout=open(mcpo_log, "a"),
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+            mcpo_pid = proc.pid
+            with open(mcpo_pid_file, "w") as f:
+                f.write(str(mcpo_pid))
         return jsonify({
             "success": True,
             "sse": {"pid": sse_pid, "port": MCP_SSE_PORT},
-            "mcpo": {"pid": proc.pid, "port": MCPO_PORT},
+            "mcpo": {"pid": mcpo_pid, "port": MCPO_PORT},
         })
     except Exception as e:
         return jsonify({"success": False, "error": str(e)}), 500
@@ -300,7 +324,10 @@ def ingest_database():
     except IngestError as e:
         return jsonify({"error": str(e)}), e.status_code
 
-    except Exception as e:
-        tb = traceback.format_exc()
-        traceback.print_exc()
-        return jsonify({"error": str(e), "traceback": tb}), 500
+    except Exception:
+        # Log the traceback server-side; never send internal paths/line
+        # numbers to the browser.
+        current_app.logger.exception("Database ingest failed")
+        return jsonify({
+            "error": "Database ingest failed. Check the server log for details."
+        }), 500

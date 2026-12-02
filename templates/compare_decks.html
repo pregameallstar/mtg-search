@@ -70,6 +70,14 @@
         }).join('') + '</ul>';
     }
 
+    function changeList(items, formatter, title) {
+        if (!Array.isArray(items) || !items.length) return '';
+        return '<section><h3>' + esc(title || 'Changes') + '</h3><ul class="compare-list">' +
+            items.map(function (item) {
+                return '<li><strong>' + esc(item.name) + '</strong> ' + formatter(item) + '</li>';
+            }).join('') + '</ul></section>';
+    }
+
     function render(data) {
         var c = data.comparison || {};
         var sa = c.a || {};
@@ -99,6 +107,11 @@
             '<span>+' + esc(c.summary && c.summary.added) + ' added</span>' +
             '<span>−' + esc(c.summary && c.summary.removed) + ' removed</span>' +
             '<span>' + esc(c.summary && c.summary.changed) + ' quantity changes</span>' +
+            (c.summary && c.summary.moved ? '<span>' + esc(c.summary.moved) + ' section moves</span>' : '') +
+            (c.summary && c.summary.marked ? '<span>' + esc(c.summary.marked) + ' removal marks</span>' : '') +
+            (c.summary && c.summary.retagged ? '<span>' + esc(c.summary.retagged) + ' tag changes</span>' : '') +
+            (c.summary && c.summary.notes ? '<span>' + esc(c.summary.notes) + ' note changes</span>' : '') +
+            (c.summary && c.summary.printing ? '<span>' + esc(c.summary.printing) + ' printing swaps</span>' : '') +
         '</div>';
 
         html += '<div class="compare-columns">' +
@@ -106,6 +119,26 @@
             '<section><h3>Only in B</h3>' + cardList(c.added, 'added') + '</section>' +
             '<section><h3>Quantity changes</h3>' + cardList(c.changed, 'changed') + '</section>' +
         '</div>';
+
+        html += changeList(c.moves, function (item) {
+            return '(' + esc(item.from) + ' → ' + esc(item.to) + ')';
+        }, 'Section moves');
+        html += changeList(c.marked, function (item) {
+            return '(' + (item.from ? 'marked' : 'unmarked') + ' → ' +
+                (item.to ? 'marked' : 'unmarked') + ')';
+        }, 'Removal marks');
+        html += changeList(c.retagged, function (item) {
+            return '(' + esc((item.from || []).join(', ') || 'none') + ' → ' +
+                esc((item.to || []).join(', ') || 'none') + ')';
+        }, 'Tag changes');
+        html += changeList(c.notes, function (item) {
+            return '(' + esc(item.from || 'none') + ' → ' + esc(item.to || 'none') + ')';
+        }, 'Note changes');
+        html += changeList(c.printing, function (item) {
+            var from = (item.from && (item.from.setCode + ' ' + item.from.number)) || '?';
+            var to = (item.to && (item.to.setCode + ' ' + item.to.number)) || '?';
+            return '(' + esc(from) + ' → ' + esc(to) + ')';
+        }, 'Printing swaps');
 
         if (roleRows) {
             html += '<section><h3>Role changes</h3><div class="compare-roles">' + roleRows + '</div></section>';

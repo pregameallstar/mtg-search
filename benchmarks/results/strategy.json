@@ -1,0 +1,360 @@
+{
+  "label": "strategy",
+  "summary": {
+    "before": {
+      "queries": 8,
+      "recall_at_8": 0.2083,
+      "mrr": 0.4208,
+      "avg_latency_ms": 0.0
+    },
+    "after": {
+      "queries": 8,
+      "recall_at_8": 0.4792,
+      "mrr": 0.7292,
+      "avg_latency_ms": 257.2
+    }
+  },
+  "queries": [
+    {
+      "id": "s01",
+      "strategy": "voltron",
+      "color_identity": "UBG",
+      "expected": [
+        "Swordsman, Sharp Scoundrel",
+        "Hakim, Loreweaver",
+        "Grunn, the Lonely King",
+        "Ivy, Gleeful Spellthief",
+        "Kodama of the West Tree",
+        "Nefarox, Overlord of Grixis"
+      ],
+      "before": [
+        "Syr Konrad, the Grim",
+        "Braids, Arisen Nightmare",
+        "Azusa, Lost but Seeking",
+        "Toski, Bearer of Secrets",
+        "Selvala, Heart of the Wilds",
+        "Ghalta, Primal Hunger",
+        "Sheoldred, the Apocalypse",
+        "Tatyova, Benthic Druid"
+      ],
+      "after": [
+        "Swordsman, Sharp Scoundrel",
+        "Hakim, Loreweaver",
+        "Kodama of the West Tree",
+        "Ivy, Gleeful Spellthief",
+        "Spider-Man Noir",
+        "Harold and Bob, First Numens",
+        "Grunn, the Lonely King",
+        "Nefarox, Overlord of Grixis"
+      ],
+      "before_recall": 0.0,
+      "before_rr": 0.0,
+      "after_recall": 1.0,
+      "after_rr": 1.0,
+      "after_hits": [
+        "Swordsman, Sharp Scoundrel",
+        "Hakim, Loreweaver",
+        "Kodama of the West Tree",
+        "Ivy, Gleeful Spellthief",
+        "Grunn, the Lonely King",
+        "Nefarox, Overlord of Grixis"
+      ],
+      "latency_ms": 264.1
+    },
+    {
+      "id": "s02",
+      "strategy": "aristocrats",
+      "color_identity": "B",
+      "expected": [
+        "Braids, Arisen Nightmare",
+        "Yawgmoth, Thran Physician",
+        "Massacre Girl",
+        "Gollum, Patient Plotter",
+        "Fain, the Broker",
+        "Sidisi, Undead Vizier"
+      ],
+      "before": [
+        "Torgaar, Famine Incarnate",
+        "Kozilek, Butcher of Truth",
+        "Arnyn, Deathbloom Botanist",
+        "Whisper, Blood Liturgist",
+        "Morlun, Devourer of Spiders",
+        "Kamber, the Plunderer",
+        "Ayara, First of Locthwain",
+        "Gorex, the Tombshell"
+      ],
+      "after": [
+        "Sephiroth, Fabled SOLDIER",
+        "Sidisi, Undead Vizier",
+        "The Sackville-Bagginses",
+        "Ashnod, Flesh Mechanist",
+        "Reno and Rude",
+        "The Meep",
+        "Winter, Tormented Loner",
+        "Crovax the Cursed"
+      ],
+      "before_recall": 0.0,
+      "before_rr": 0.0,
+      "after_recall": 0.1667,
+      "after_rr": 0.5,
+      "after_hits": [
+        "Sidisi, Undead Vizier"
+      ],
+      "latency_ms": 331.9
+    },
+    {
+      "id": "s03",
+      "strategy": "spellslinger",
+      "color_identity": "UR",
+      "expected": [
+        "Adeliz, the Cinder Wind",
+        "Balmor, Battlemage Captain",
+        "Mizzix of the Izmagnus",
+        "Rielle, the Everwise",
+        "Veyran, Voice of Duality",
+        "Melek, Izzet Paragon"
+      ],
+      "before": [
+        "Veyran, Voice of Duality",
+        "Urabrask",
+        "Lier, Disciple of the Drowned",
+        "Alania, Divergent Storm",
+        "Jin-Gitaxias, Progress Tyrant",
+        "Thryx, the Sudden Storm",
+        "Rielle, the Everwise",
+        "Ral, Monsoon Mage"
+      ],
+      "after": [
+        "Ral, Monsoon Mage",
+        "Prismari, the Inspiration",
+        "Mizzix of the Izmagnus",
+        "Melek, Izzet Paragon",
+        "Talrand, Sky Summoner",
+        "Electro, Assaulting Battery",
+        "Urabrask",
+        "Balmor, Battlemage Captain"
+      ],
+      "before_recall": 0.3333,
+      "before_rr": 1.0,
+      "after_recall": 0.5,
+      "after_rr": 0.3333,
+      "after_hits": [
+        "Mizzix of the Izmagnus",
+        "Melek, Izzet Paragon",
+        "Balmor, Battlemage Captain"
+      ],
+      "latency_ms": 333.1
+    },
+    {
+      "id": "s04",
+      "strategy": "tokens",
+      "color_identity": "GW",
+      "expected": [
+        "Rhys the Redeemed",
+        "Trostani, Selesnya's Voice",
+        "Emmara, Soul of the Accord",
+        "Torens, Fist of the Angels",
+        "Cadira, Caller of the Small",
+        "Mondrak, Glory Dominus"
+      ],
+      "before": [
+        "Mondrak, Glory Dominus",
+        "Peregrin Took",
+        "Ojer Taq, Deepest Foundation",
+        "Jaheira, Friend of the Forest",
+        "Old Gnawbone",
+        "Myrel, Shield of Argive",
+        "Ghalta and Mavren",
+        "Farmer Cotton"
+      ],
+      "after": [
+        "Rhys the Redeemed",
+        "Prava of the Steel Legion",
+        "King Darien XLVIII",
+        "Mondrak, Glory Dominus",
+        "Adeline, Resplendent Cathar",
+        "Jaheira, Friend of the Forest",
+        "Vorinclex, Monstrous Raider",
+        "Rosie Cotton of South Lane"
+      ],
+      "before_recall": 0.1667,
+      "before_rr": 1.0,
+      "after_recall": 0.3333,
+      "after_rr": 1.0,
+      "after_hits": [
+        "Rhys the Redeemed",
+        "Mondrak, Glory Dominus"
+      ],
+      "latency_ms": 363.3
+    },
+    {
+      "id": "s05",
+      "strategy": "counters",
+      "color_identity": "GU",
+      "expected": [
+        "Vorel of the Hull Clade",
+        "Zegana, Utopian Speaker",
+        "Ezuri, Claw of Progress",
+        "Roalesk, Apex Hybrid",
+        "Tanazir Quandrix"
+      ],
+      "before": [
+        "Kodama of the West Tree",
+        "Bristly Bill, Spine Sower",
+        "Tekuthal, Inquiry Dominus",
+        "Wan Shi Tong, Librarian",
+        "Vorinclex, Monstrous Raider",
+        "Baral, Chief of Compliance",
+        "Ulamog, the Defiler",
+        "Malcolm, Alluring Scoundrel"
+      ],
+      "after": [
+        "Zimone, Paradox Sculptor",
+        "Rishkar, Peema Renegade",
+        "Bristly Bill, Spine Sower",
+        "Marwyn, the Nurturer",
+        "Wan Shi Tong, Librarian",
+        "Ulamog, the Defiler",
+        "Surrak and Goreclaw",
+        "Gwenna, Eyes of Gaea"
+      ],
+      "before_recall": 0.0,
+      "before_rr": 0.0,
+      "after_recall": 0.0,
+      "after_rr": 0.0,
+      "after_hits": [],
+      "latency_ms": 205.3
+    },
+    {
+      "id": "s06",
+      "strategy": "lands",
+      "color_identity": "G",
+      "expected": [
+        "Azusa, Lost but Seeking",
+        "Titania, Protector of Argoth",
+        "Multani, Yavimaya's Avatar",
+        "Loot, Exuberant Explorer",
+        "Ashaya, Soul of the Wild",
+        "Greensleeves, Maro-Sorcerer"
+      ],
+      "before": [
+        "Azusa, Lost but Seeking",
+        "Ashaya, Soul of the Wild",
+        "Loot, Exuberant Explorer",
+        "Lumra, Bellow of the Woods",
+        "Multani, Yavimaya's Avatar",
+        "Greensleeves, Maro-Sorcerer",
+        "Toph, the Blind Bandit",
+        "Kura, the Boundless Sky"
+      ],
+      "after": [
+        "Loot, Exuberant Explorer",
+        "Multani, Yavimaya's Avatar",
+        "Greensleeves, Maro-Sorcerer",
+        "Toph, the Blind Bandit",
+        "Azusa, Lost but Seeking",
+        "Ashaya, Soul of the Wild",
+        "Bristly Bill, Spine Sower",
+        "Lumra, Bellow of the Woods"
+      ],
+      "before_recall": 0.8333,
+      "before_rr": 1.0,
+      "after_recall": 0.8333,
+      "after_rr": 1.0,
+      "after_hits": [
+        "Loot, Exuberant Explorer",
+        "Multani, Yavimaya's Avatar",
+        "Greensleeves, Maro-Sorcerer",
+        "Azusa, Lost but Seeking",
+        "Ashaya, Soul of the Wild"
+      ],
+      "latency_ms": 284.2
+    },
+    {
+      "id": "s07",
+      "strategy": "lifegain",
+      "color_identity": "W",
+      "expected": [
+        "Heliod, Sun-Crowned",
+        "Linden, the Steadfast Queen",
+        "Daxos, Blessed by the Sun",
+        "Aerith Gainsborough",
+        "Lyra, Archangel of Dawn",
+        "Qala, Ajani's Pridemate"
+      ],
+      "before": [
+        "The Destined White Mage",
+        "Evra, Halcyon Witness",
+        "Pearl-Ear, Imperial Advisor",
+        "Adelbert Steiner",
+        "Aerith Gainsborough",
+        "Leonardo, Cutting Edge",
+        "Bofur, Reliable Guardian",
+        "Stiltzkin, Moogle Merchant"
+      ],
+      "after": [
+        "Aerith Gainsborough",
+        "Qala, Ajani's Pridemate",
+        "Minwu, White Mage",
+        "Leonardo, Cutting Edge",
+        "The Destined White Mage",
+        "Spider-Man, Peter Parker",
+        "Lyra, Archangel of Dawn",
+        "MJ, Rising Star"
+      ],
+      "before_recall": 0.1667,
+      "before_rr": 0.2,
+      "after_recall": 0.5,
+      "after_rr": 1.0,
+      "after_hits": [
+        "Aerith Gainsborough",
+        "Qala, Ajani's Pridemate",
+        "Lyra, Archangel of Dawn"
+      ],
+      "latency_ms": 130.3
+    },
+    {
+      "id": "s08",
+      "strategy": "reanimator",
+      "color_identity": "B",
+      "expected": [
+        "Geth, Thane of Contracts",
+        "Sheoldred, Whispering One",
+        "Whisper, Blood Liturgist",
+        "Isareth the Awakener",
+        "Akuta, Born of Ash",
+        "Liliana the Repentant"
+      ],
+      "before": [
+        "The Dawning Archaic",
+        "Haakon, Stromgald Scourge",
+        "Viconia, Drow Apostate",
+        "Gollum, Patient Plotter",
+        "Tombstone, Career Criminal",
+        "Whisper, Blood Liturgist",
+        "Gorex, the Tombshell",
+        "Syr Konrad, the Grim"
+      ],
+      "after": [
+        "Sheoldred, Whispering One",
+        "Xu-Ifit, Osteoharmonist",
+        "Whisper, Blood Liturgist",
+        "Grim Reaper, Lethal Legionnaire",
+        "Geth, Thane of Contracts",
+        "Moseo, Vein's New Dean",
+        "Sidisi, Regent of the Mire",
+        "Rat King, Verminister"
+      ],
+      "before_recall": 0.1667,
+      "before_rr": 0.1667,
+      "after_recall": 0.5,
+      "after_rr": 1.0,
+      "after_hits": [
+        "Sheoldred, Whispering One",
+        "Whisper, Blood Liturgist",
+        "Geth, Thane of Contracts"
+      ],
+      "latency_ms": 145.2
+    }
+  ]
+}

@@ -14,17 +14,56 @@ import threading
 import uuid
 from collections import OrderedDict
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Mapping
 
 _CAP = 25
+# Completed jobs are kept briefly so the UI can fetch a result after polling
+# finishes; expired terminal jobs are evicted before anything still running.
+_TERMINAL_TTL_SECONDS = 3600
 _lock = threading.Lock()
 _jobs: "OrderedDict[str, dict[str, Any]]" = OrderedDict()
+
+_TERMINAL_STATUSES = ("done", "error")
+
+
+def _age_seconds(job: Mapping[str, Any], now: datetime) -> float:
+    try:
+        created = datetime.fromisoformat(str(job.get("createdAt") or "").replace("Z", "+00:00"))
+        if created.tzinfo is None:
+            created = created.replace(tzinfo=timezone.utc)
+        return (now - created).total_seconds()
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _evict_one(now: datetime) -> bool:
+    """Evict one job: expired terminal, then oldest terminal, then running."""
+    for job_id, job in list(_jobs.items()):
+        if job.get("status") in _TERMINAL_STATUSES and _age_seconds(job, now) >= _TERMINAL_TTL_SECONDS:
+            del _jobs[job_id]
+            return True
+    for job_id, job in list(_jobs.items()):
+        if job.get("status") in _TERMINAL_STATUSES:
+            del _jobs[job_id]
+            return True
+    # A running/queued job is only dropped when there is nothing terminal left;
+    # callers should size the cap above realistic concurrent use.
+    if _jobs:
+        _jobs.popitem(last=False)
+        return True
+    return False
 
 
 def create_job(*, total: int = 5) -> str:
     job_id = uuid.uuid4().hex
     now = datetime.now(timezone.utc).isoformat()
     with _lock:
+        # Expire stale terminal jobs even when the cap has not been reached.
+        current = datetime.now(timezone.utc)
+        for stale_id, stale in list(_jobs.items()):
+            if (stale.get("status") in _TERMINAL_STATUSES
+                    and _age_seconds(stale, current) >= _TERMINAL_TTL_SECONDS):
+                del _jobs[stale_id]
         _jobs[job_id] = {
             "jobId": job_id,
             "status": "queued",
@@ -36,7 +75,8 @@ def create_job(*, total: int = 5) -> str:
             "createdAt": now,
         }
         while len(_jobs) > _CAP:
-            _jobs.popitem(last=False)
+            if not _evict_one(current):
+                break
     return job_id
 
 

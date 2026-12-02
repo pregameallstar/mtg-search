@@ -1,5 +1,12 @@
+import json
 import os
+import threading
+import time
+import uuid
 from datetime import datetime, timezone
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote
+from urllib.request import Request, urlopen
 
 from flask import Blueprint, request, render_template, jsonify, session
 
@@ -8,9 +15,11 @@ from mtg.shared import (
     DECKS_DIR,
     HISTORY_DIR,
     card_image,
+    _db_ready,
     _list_json_files,
 )
-from mtg.deck_versions import write_version
+from mtg.deck_versions import deck_save_hash, write_version
+from mtg.images import is_scryfall_id
 from mtg.roles import ROLES_VERSION, classify_roles
 from mtg.storage import (
     StorageError,
@@ -28,6 +37,24 @@ decks_bp = Blueprint("decks", __name__)
 # history filename). Sanitization maps a deck literally named "_tags" to
 # "_tags.json", which would otherwise corrupt the global tag store.
 RESERVED_DECK_FILES = ("_tags.json", "_history.json")
+
+# These endpoints resolve cards against the card database. Deck save/list/
+# history routes do not, so they keep working (and can show the unseeded
+# banner) before an ingest.
+_DB_DEPENDENT_ENDPOINTS = {
+    "decks.deck_card_lookup",
+    "decks.api_deck_add_card",
+    "decks.deck_lookup_by_name",
+    "decks.deck_lookup_by_uuid",
+    "decks.api_deck_cards_enrich",
+}
+
+
+@decks_bp.before_request
+def _require_card_db():
+    if request.endpoint in _DB_DEPENDENT_ENDPOINTS and not _db_ready():
+        return jsonify({"error": "Card database not seeded."}), 503
+    return None
 
 
 @decks_bp.route("/deck-builder")
@@ -63,11 +90,21 @@ def api_deck_save():
     # The client sends its last successfully saved name so a rename can be
     # distinguished from an accidental collision with another deck.
     previous_name = clean_name(body.pop("previousName", ""))
+    # Optimistic concurrency: the builder sends the hash of the deck it loaded.
+    # A mismatch means another tab/page changed the deck (including a
+    # server-side add-card) and we refuse to silently overwrite it.
+    base_hash = body.pop("baseHash", None)
+    if not isinstance(base_hash, str):
+        base_hash = ""
+    header_match = request.headers.get("If-Match", "").strip().strip('"')
+    if not base_hash and header_match and header_match != "*":
+        base_hash = header_match
     name = clean_name(body.get("name", ""))
     if not name:
         return jsonify({"error": "Deck name is required."}), 400
     try:
         fpath = resolve_json_path(DECKS_DIR, name, reserved=RESERVED_DECK_FILES)
+        saved_hash = ""
         with file_lock(fpath):
             # Refuse to overwrite a different display name that sanitizes to
             # the same filename (e.g. "Alela, Artful" vs "Alela Artful"),
@@ -89,6 +126,15 @@ def api_deck_save():
                     existing = read_named_json(old_path, previous_name)
                 except (StorageError, OSError):
                     existing = None
+            if base_hash:
+                current_hash = deck_save_hash(existing) if isinstance(existing, dict) else None
+                if current_hash != base_hash:
+                    return jsonify({
+                        "error": "This deck changed since it was loaded. Reload it before saving.",
+                        "code": "conflict",
+                        "hash": current_hash,
+                        "deck": existing,
+                    }), 409
             # The Deck Brief is edited by Deck Doctor, not the Deck Builder.
             # A builder tab opened before the brief was written would otherwise
             # send its stale empty copy and erase it. Only Deck Doctor writes
@@ -100,6 +146,7 @@ def api_deck_save():
                     else:
                         body.pop(key, None)
             write_json_atomic(fpath, body)
+            saved_hash = deck_save_hash(body)
             # Baseline/first snapshot, then at most one automatic snapshot per
             # 10 minutes. The History tab can force an explicit snapshot.
             try:
@@ -112,13 +159,17 @@ def api_deck_save():
         return jsonify({"error": str(e)}), e.status_code
     except OSError as e:
         return jsonify({"error": str(e)}), 500
-    return jsonify({"success": True})
+    return jsonify({"success": True, "hash": saved_hash})
 
 
 @decks_bp.route("/api/deck/list", methods=["GET"])
 def api_deck_list():
     """List all saved decks."""
     decks = _list_json_files(DECKS_DIR, skip_names=("_tags.json",))
+    for deck in decks:
+        # In-memory annotation only; never written back to the deck file. The
+        # builder echoes this as baseHash on save for optimistic concurrency.
+        deck["_contentHash"] = deck_save_hash(deck)
     return jsonify(decks)
 
 
@@ -172,6 +223,150 @@ def _lookup_card(set_code="", number="", uuid_val=""):
     return None
 
 
+def _lookup_card_by_name(name):
+    """Return the latest printing for an exact card name (or DFC front face).
+
+    The local database is deduplicated to one row per unique English card, so
+    this is the fallback when a Scryfall image UUID belongs to a printing that
+    was not kept (see mtg/dedup.py).
+    """
+    if not name:
+        return None
+    db = get_db()
+    return db.execute("""
+        SELECT c.*, ci.scryfallId, s.name as setName, s.releaseDate
+        FROM cards c
+        JOIN cardIdentifiers ci ON c.uuid = ci.uuid
+        JOIN sets s ON c.setCode = s.code
+        WHERE (
+            LOWER(c.name) = LOWER(?)
+            OR LOWER(
+                CASE WHEN instr(c.name, ' // ') > 0
+                     THEN substr(c.name, 1, instr(c.name, ' // ') - 1)
+                     ELSE c.name END
+            ) = LOWER(?)
+        )
+          AND c.language = 'English'
+          AND (c.side IS NULL OR c.side = 'a')
+        ORDER BY
+            CASE WHEN LOWER(c.name) = LOWER(?) THEN 0 ELSE 1 END,
+            s.releaseDate DESC
+        LIMIT 1
+    """, [name, name, name]).fetchone()
+
+
+SCRYFALL_CARD_API = "https://api.scryfall.com/cards"
+# Scryfall name resolutions are cached, including negative results: repeated
+# drops of the same deduplicated/unknown UUID must not block a worker or hammer
+# Scryfall's rate limit.
+_SCRYFALL_NAME_TTL = 24 * 60 * 60
+_SCRYFALL_NEGATIVE_TTL = 60 * 60
+_SCRYFALL_ERROR_TTL = 60
+_scryfall_name_cache: dict[str, tuple[float, str, str]] = {}
+_scryfall_cache_lock = threading.Lock()
+_scryfall_last_status: dict[str, str] = {}
+
+
+def _request_scryfall_card_name(scryfall_id: str) -> tuple[str, str]:
+    """Return ``(name, status)`` for one UUID; status is ok/not_found/error."""
+    try:
+        req = Request(
+            f"{SCRYFALL_CARD_API}/{quote(scryfall_id)}",
+            headers={"User-Agent": "mtg-search/1.0", "Accept": "application/json"},
+        )
+        with urlopen(req, timeout=4) as resp:
+            payload = json.load(resp)
+    except HTTPError as exc:
+        return "", ("not_found" if exc.code == 404 else "error")
+    except (URLError, TimeoutError, OSError, ValueError):
+        return "", "error"
+    name = payload.get("name") if isinstance(payload, dict) else ""
+    return (name if isinstance(name, str) else ""), "ok"
+
+
+def _fetch_scryfall_card_name(scryfall_id: str) -> str:
+    """Resolve a Scryfall printing UUID to its card name (cached).
+
+    Used only when the UUID is not in the deduplicated local database.
+    Network/HTTP status is recorded in ``_scryfall_last_status`` so callers can
+    distinguish "not found" from "Scryfall unreachable"; the return value stays
+    a plain string for backward compatibility.
+    """
+    if not is_scryfall_id(scryfall_id):
+        return ""
+    now = time.monotonic()
+    with _scryfall_cache_lock:
+        cached = _scryfall_name_cache.get(scryfall_id)
+        if cached and cached[0] > now:
+            _scryfall_last_status[scryfall_id] = cached[2]
+            return cached[1]
+    name, status = _request_scryfall_card_name(scryfall_id)
+    ttl = (
+        _SCRYFALL_NAME_TTL if status == "ok"
+        else _SCRYFALL_NEGATIVE_TTL if status == "not_found"
+        else _SCRYFALL_ERROR_TTL
+    )
+    with _scryfall_cache_lock:
+        _scryfall_name_cache[scryfall_id] = (now + ttl, name, status)
+        _scryfall_last_status[scryfall_id] = status
+    return name
+
+
+def _resolve_scryfall_name(scryfall_id: str) -> tuple[str, str]:
+    name = _fetch_scryfall_card_name(scryfall_id)
+    if name:
+        return name, "ok"
+    return "", _scryfall_last_status.get(scryfall_id, "not_found")
+
+
+def _is_v4_uuid(value: str) -> bool:
+    try:
+        return uuid.UUID(str(value)).version == 4
+    except (TypeError, ValueError, AttributeError):
+        return False
+
+
+_UNSAFE_SECTION_NAMES = {"__proto__", "constructor", "prototype"}
+
+
+def _valid_section_name(value) -> str | None:
+    """Validate an explicit section name from a JSON request.
+
+    Returns the cleaned name (``""`` for "main") or ``None`` when unsafe.
+    Prototype-pollution keys are rejected even though Python stores them
+    safely, because the same name round-trips into JavaScript objects.
+    """
+    name = clean_name(value)
+    if not name:
+        return ""
+    if name.casefold() in _UNSAFE_SECTION_NAMES:
+        return None
+    if len(name) > 80 or any(ord(ch) < 32 for ch in name):
+        return None
+    return name
+
+
+MAX_MAIN_DECK = 100
+DEFAULT_OVERFLOW_SECTION = "Maybeboard"
+
+
+def _deck_main_total(deck):
+    """Count main-deck cards (including the commander) for the 100-card cap."""
+    total = 0
+    cards = deck.get("cards")
+    if isinstance(cards, list):
+        for card in cards:
+            if not isinstance(card, dict):
+                continue
+            try:
+                total += int(card.get("quantity") or 1)
+            except (TypeError, ValueError):
+                total += 1
+    if isinstance(deck.get("commander"), dict):
+        total += 1
+    return total
+
+
 BASIC_LAND_NAMES = {"Plains", "Island", "Swamp", "Mountain", "Forest", "Wastes"}
 
 
@@ -187,9 +382,9 @@ def _singleton_exempt(card):
 def _card_to_deck_json(card):
     """Map a looked-up card row to the saved-deck card shape.
 
-    Mirrors `cardMapper` in static/deck-builder.js `Deck.prototype.toExport()`
-    exactly (15 fields), so server-side additions and client-side saves produce
-    identical card objects.
+    Mirrors `cardMapper` in static/deck-builder.js `Deck.prototype.toExport()`,
+    so server-side additions and client-side saves produce identical card
+    objects.
     """
     role_info = classify_roles(dict(card))
     return {
@@ -207,6 +402,7 @@ def _card_to_deck_json(card):
         "text": card["text"] or "",
         "supertypes": card["supertypes"] or "",
         "tags": [],
+        "markedForRemoval": False,
         "scryfallId": card["scryfallId"] or "",
         "roles": role_info["roles"],
         "rolePrimary": role_info["primary"],
@@ -266,15 +462,24 @@ def api_deck_add_card():
     Search/Similarity pages (which don't load deck-builder.js) can add a card
     without shipping whole decks over the wire. If the card's uuid already
     exists in the target, its quantity is incremented (matching addToSection).
+
+    When the main deck is full (100 cards including the commander) and no
+    explicit section was requested, the card overflows into the Maybeboard
+    (created on demand). An explicit ``section`` always wins. Callers that need
+    the old hard-failure semantics (Deck Doctor's replace-then-retry flow) can
+    pass ``"allowOverflow": false``.
     """
     body = request.get_json(silent=True) or {}
     if not isinstance(body, dict):
         return jsonify({"error": "Request body must be a JSON object."}), 400
     deck_name = clean_name(body.get("deck", ""))
-    section = clean_name(body.get("section"))
+    section = _valid_section_name(body.get("section"))
+    if section is None:
+        return jsonify({"error": "Invalid section name."}), 400
     set_code = clean_name(body.get("setCode", ""))
     number = clean_name(body.get("number", ""))
     uuid_val = clean_name(body.get("uuid", ""))
+    allow_overflow = body.get("allowOverflow", True) is not False
 
     if not deck_name:
         return jsonify({"error": "Deck name is required."}), 400
@@ -285,12 +490,35 @@ def api_deck_add_card():
     if not card:
         return jsonify({"error": "Card not found."}), 404
 
+    overflow = False
+    created_section = False
     try:
         fpath = resolve_json_path(DECKS_DIR, deck_name, reserved=RESERVED_DECK_FILES)
         with file_lock(fpath):
             deck = read_named_json(fpath, deck_name)
             if deck is None:
                 return jsonify({"error": "Deck not found."}), 404
+
+            # Main-deck adds overflow to the Maybeboard once the deck is full.
+            # Explicit section adds (drag onto Sideboard, context-menu section
+            # choice, etc.) are never redirected.
+            if not section and _deck_main_total(deck) >= MAX_MAIN_DECK:
+                if not allow_overflow:
+                    return jsonify({"error": "Deck is full (100 cards)."}), 409
+                # Honor the deck's saved overflow target (set in the Deck
+                # Builder), then the Maybeboard default.
+                section = ""
+                for candidate in (
+                    body.get("overflowSection"),
+                    deck.get("overflowSection"),
+                ):
+                    resolved = _valid_section_name(candidate)
+                    if resolved:
+                        section = resolved
+                        break
+                if not section:
+                    section = DEFAULT_OVERFLOW_SECTION
+                overflow = True
 
             deck_card = _card_to_deck_json(card)
 
@@ -304,28 +532,12 @@ def api_deck_add_card():
                 if not isinstance(target, list):
                     target = []
                     sections[section] = target
+                    created_section = True
             else:
                 target = deck.get("cards")
                 if not isinstance(target, list):
                     target = []
                     deck["cards"] = target
-
-            if not section:
-                def _deck_total():
-                    total = 0
-                    for c in target:
-                        if not isinstance(c, dict):
-                            continue
-                        try:
-                            total += int(c.get("quantity") or 1)
-                        except (TypeError, ValueError):
-                            total += 1
-                    if isinstance(deck.get("commander"), dict):
-                        total += 1
-                    return total
-
-                if _deck_total() >= 100:
-                    return jsonify({"error": "Deck is full (100 cards)."}), 409
 
             existing = next(
                 (c for c in target if isinstance(c, dict) and c.get("uuid") == deck_card["uuid"]),
@@ -346,7 +558,13 @@ def api_deck_add_card():
     except OSError as e:
         return jsonify({"error": str(e)}), 500
 
-    return jsonify({"success": True, "name": card["name"]})
+    return jsonify({
+        "success": True,
+        "name": card["name"],
+        "section": section or "Main Deck",
+        "overflow": overflow,
+        "createdSection": created_section,
+    })
 
 
 @decks_bp.route("/api/deck/remove-card", methods=["POST"])
@@ -362,7 +580,9 @@ def api_deck_remove_card():
     deck_name = clean_name(body.get("deck", ""))
     name = clean_name(body.get("name", ""))
     uuid_val = clean_name(body.get("uuid", ""))
-    section = clean_name(body.get("section"))
+    section = _valid_section_name(body.get("section"))
+    if section is None:
+        return jsonify({"error": "Invalid section name."}), 400
     if not deck_name:
         return jsonify({"error": "Deck name is required."}), 400
     if not name and not uuid_val:
@@ -404,7 +624,10 @@ def api_deck_remove_card():
                 return jsonify({"error": "Card not found in deck."}), 404
 
             if qty and qty > 0:
-                current = int(found.get("quantity") or 1)
+                try:
+                    current = max(1, int(found.get("quantity") or 1))
+                except (TypeError, ValueError):
+                    current = 1
                 if qty >= current:
                     target.remove(found)
                 else:
@@ -427,28 +650,7 @@ def deck_lookup_by_name():
     if not name:
         return jsonify({"error": "No card name provided."}), 400
 
-    db = get_db()
-    card = db.execute("""
-        SELECT c.*, ci.scryfallId, s.name as setName
-        FROM cards c
-        JOIN cardIdentifiers ci ON c.uuid = ci.uuid
-        JOIN sets s ON c.setCode = s.code
-        WHERE (
-            LOWER(c.name) = LOWER(?)
-            OR LOWER(
-                CASE WHEN instr(c.name, ' // ') > 0
-                     THEN substr(c.name, 1, instr(c.name, ' // ') - 1)
-                     ELSE c.name END
-            ) = LOWER(?)
-        )
-          AND c.language = 'English'
-          AND (c.side IS NULL OR c.side = 'a')
-        ORDER BY
-            CASE WHEN LOWER(c.name) = LOWER(?) THEN 0 ELSE 1 END,
-            s.releaseDate DESC
-        LIMIT 1
-    """, [name, name, name]).fetchone()
-
+    card = _lookup_card_by_name(name)
     if not card:
         return jsonify({"error": f"Card not found: {name}"}), 404
 
@@ -479,22 +681,56 @@ def deck_lookup_by_name():
 
 @decks_bp.route("/api/deck/lookup-by-uuid", methods=["POST"])
 def deck_lookup_by_uuid():
-    """Given a Scryfall UUID, find the card and return its setCode + number."""
+    """Resolve a Scryfall printing UUID to a local setCode + number.
+
+    The local database keeps only one (latest) printing per card, so the UUID
+    from a Scryfall image often belongs to a printing that was deduplicated
+    away. In that case:
+      1. ask Scryfall for the authoritative name when the UUID is a canonical
+         Scryfall v4 id (a client-supplied dropped-name hint is untrusted), then
+      2. use the dropped-name hint only as a fallback, and look it up locally.
+
+    This resolves the card without requiring the exact printing to exist.
+    """
     body = request.get_json(silent=True) or {}
-    scryfall_id = clean_name(body.get("scryfallId", ""))
-    if not scryfall_id:
+    scryfall_id = clean_name(body.get("scryfallId", "")).lower()
+    dropped_name = clean_name(body.get("name", ""))
+    if not scryfall_id and not dropped_name:
         return jsonify({"error": "No scryfallId provided."}), 400
 
-    db = get_db()
-    card = db.execute("""
-        SELECT c.setCode, c.number, c.uuid, c.name
-        FROM cards c
-        JOIN cardIdentifiers ci ON c.uuid = ci.uuid
-        WHERE ci.scryfallId = ? AND c.language = 'English'
-          AND (c.side IS NULL OR c.side = 'a')
-    """, [scryfall_id]).fetchone()
+    card = None
+    resolved_status = "not_found"
+    if scryfall_id:
+        db = get_db()
+        card = db.execute("""
+            SELECT c.setCode, c.number, c.uuid, c.name
+            FROM cards c
+            JOIN cardIdentifiers ci ON c.uuid = ci.uuid
+            WHERE LOWER(ci.scryfallId) = ? AND c.language = 'English'
+              AND (c.side IS NULL OR c.side = 'a')
+            LIMIT 1
+        """, [scryfall_id]).fetchone()
+
+    # For synthetic/foreign UUIDs (not a canonical Scryfall v4 id) the hint is
+    # the only useful signal, so keep the old cheap path. For real Scryfall ids
+    # the server-side name is authoritative and wins over the hint.
+    if not card and dropped_name and not (scryfall_id and _is_v4_uuid(scryfall_id)):
+        card = _lookup_card_by_name(dropped_name)
+
+    if not card and scryfall_id:
+        resolved_name, resolved_status = _resolve_scryfall_name(scryfall_id)
+        if resolved_name:
+            card = _lookup_card_by_name(resolved_name)
+
+    if not card and dropped_name:
+        card = _lookup_card_by_name(dropped_name)
 
     if not card:
+        if resolved_status == "error":
+            return jsonify({
+                "error": "Could not reach Scryfall to resolve that card.",
+                "code": "scryfall_unavailable",
+            }), 502
         return jsonify({"error": "Card not found in database."}), 404
 
     return jsonify({

@@ -1,0 +1,105 @@
+{
+  "version": 1,
+  "notes": "Effect-card benchmark. Expected cards are hand-picked real answers for the effect; not exhaustive. Before = one exact oracle substring search; after = find_cards_by_effect.",
+  "queries": [
+    {
+      "id": "e01",
+      "effect": "cards that reduce the cost of casting artifacts",
+      "color_identity": "",
+      "type_line": "",
+      "expected": [
+        "Foundry Inspector",
+        "Etherium Sculptor",
+        "Enthusiastic Mechanaut",
+        "Voyager Quickwelder"
+      ]
+    },
+    {
+      "id": "e02",
+      "effect": "cards that reduce the cost of activated abilities",
+      "color_identity": "",
+      "type_line": "",
+      "expected": [
+        "Zirda, the Dawnwaker",
+        "Biomancer's Familiar",
+        "Training Grounds",
+        "Heartstone"
+      ]
+    },
+    {
+      "id": "e03",
+      "effect": "Black and White legendary creatures that reanimate or return a card from the graveyard",
+      "color_identity": "BW",
+      "type_line": "Legendary Creature",
+      "expected": [
+        "Sheoldred, Whispering One",
+        "Teshar, Ancestor's Apostle",
+        "Bruna, the Fading Light // Brisela, Voice of Nightmares",
+        "Carmen, Cruel Skymarcher",
+        "Gollum, Patient Plotter",
+        "Ashcoat of the Shadow Swarm"
+      ]
+    },
+    {
+      "id": "e04",
+      "effect": "Black and White legendary creatures that return a card from the graveyard to their hand",
+      "color_identity": "BW",
+      "type_line": "Legendary Creature",
+      "expected": [
+        "Gollum, Patient Plotter",
+        "Ashcoat of the Shadow Swarm",
+        "Ravos, Soultender",
+        "Karai, Future of the Foot",
+        "Teshar, Ancestor's Apostle"
+      ]
+    },
+    {
+      "id": "e05",
+      "effect": "UG legendary creatures that grant haste",
+      "color_identity": "UG",
+      "type_line": "Legendary Creature",
+      "expected": [
+        "Alaundo the Seer",
+        "Surrak, the Hunt Caller",
+        "Hellcat, Undying Vigilante",
+        "Surrak and Goreclaw",
+        "Runadi, Behemoth Caller"
+      ]
+    },
+    {
+      "id": "e06",
+      "effect": "cards that trigger whenever you scry",
+      "color_identity": "",
+      "type_line": "",
+      "expected": [
+        "Matoya, Archon Elder",
+        "Galadriel of Lothlórien",
+        "Arwen Undómiel",
+        "Elrond, Master of Healing",
+        "Legolas, Counter of Kills",
+        "Proft, Consulting Detective"
+      ]
+    },
+    {
+      "id": "e07",
+      "effect": "cards that create a token whenever you draw a card",
+      "color_identity": "",
+      "type_line": "",
+      "expected": [
+        "The Locust God",
+        "Nadir Kraken"
+      ]
+    },
+    {
+      "id": "e08",
+      "effect": "one-sided board wipes that destroy only opponents' creatures",
+      "color_identity": "",
+      "type_line": "",
+      "expected": [
+        "In Garruk's Wake",
+        "Plague Wind",
+        "Dread Cacodemon"
+      ]
+    }
+  ]
+}

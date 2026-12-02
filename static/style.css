@@ -2306,13 +2306,15 @@ main:has(.deck-builder-page) {
     justify-content: flex-end;
     padding: 0 0.25rem 0.5rem;
 }
-.deck-sort-label {
+.deck-sort-label,
+.deck-overflow-label {
     font-size: 0.75rem;
     color: var(--text-dim);
     display: flex;
     align-items: center;
     gap: 0.35rem;
 }
+.deck-overflow-label { margin-left: 0.75rem; }
 .deck-sort-select {
     background: var(--bg);
     border: 1px solid var(--border);
@@ -2373,6 +2375,35 @@ main:has(.deck-builder-page) {
 
 .deck-section-body {
     padding: 0.35rem 0.25rem;
+}
+
+/* Secondary groups inside a type section (Type + Mana Value / Color) */
+.deck-subsection-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin: 0.45rem 0.35rem 0.1rem;
+    padding-top: 0.35rem;
+    border-top: 1px solid var(--border);
+    font-size: 0.68rem;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--text-dim);
+}
+.deck-subsection-header:first-child {
+    margin-top: 0;
+    padding-top: 0;
+    border-top: none;
+}
+.deck-subsection-count {
+    font-size: 0.65rem;
+    font-weight: 500;
+    color: var(--text-dim);
+    background: var(--bg);
+    padding: 0.05rem 0.4rem;
+    border-radius: 8px;
 }
 
 /* --- Custom sections (Sideboard, Maybeboard, user-created) --- */
@@ -2596,6 +2627,20 @@ main:has(.deck-builder-page) {
 
 .deck-card-row.card-off-color:hover {
     background: rgba(248, 81, 73, 0.15);
+}
+
+/* Marked as a replacement candidate — not removed from the deck */
+.deck-card-row.marked-for-removal {
+    background: rgba(248, 81, 73, 0.09);
+    box-shadow: inset 3px 0 0 #f85149;
+}
+.deck-card-row.marked-for-removal:hover {
+    background: rgba(248, 81, 73, 0.16);
+}
+.deck-card-row.marked-for-removal .card-name-text {
+    text-decoration: line-through;
+    text-decoration-color: rgba(248, 81, 73, 0.9);
+    text-decoration-thickness: 1px;
 }
 
 /* --- Card Hover Preview --- */
@@ -3331,20 +3376,6 @@ main:has(.card-templates-page) {
 /* --- Tag System --- */
 
 /* Tag stats summary */
-.tag-stats {
-    display: flex;
-    gap: 0.3rem;
-    flex-wrap: wrap;
-    align-items: center;
-    padding: 0 0.35rem 0.35rem;
-}
-.tag-stat-badge {
-    font-size: 0.68rem;
-    padding: 0.1rem 0.45rem;
-    border-radius: 10px;
-    font-weight: 600;
-    white-space: nowrap;
-}
 .tag-filter-bar {
     display: flex;
     gap: 0.3rem;
@@ -3352,19 +3383,74 @@ main:has(.card-templates-page) {
     align-items: center;
     padding: 0 0.35rem 0.4rem;
 }
+.tag-filter-label {
+    font-size: 0.66rem;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--text-dim);
+    margin-right: 0.1rem;
+}
 .tag-filter-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
     font-size: 0.7rem;
-    padding: 0.12rem 0.5rem;
+    padding: 0.12rem 0.45rem;
     border-radius: 10px;
-    border: 1px solid var(--tag-color, #666);
+    border: 1px solid color-mix(in srgb, var(--tag-color, #666) 55%, transparent);
     background: transparent;
-    color: var(--tag-color, var(--text));
+    color: var(--text);
     cursor: pointer;
     font-weight: 600;
+    transition: background 0.15s, border-color 0.15s;
+}
+.tag-filter-chip:hover {
+    background: color-mix(in srgb, var(--tag-color, #666) 12%, transparent);
+    border-color: var(--tag-color, #666);
+}
+.tag-filter-dot {
+    width: 0.5rem;
+    height: 0.5rem;
+    border-radius: 50%;
+    background: var(--tag-color, #666);
+    flex: 0 0 auto;
+}
+.tag-filter-name {
+    white-space: nowrap;
+}
+.tag-filter-count {
+    font-size: 0.62rem;
+    line-height: 1;
+    padding: 0.08rem 0.28rem;
+    border-radius: 7px;
+    background: var(--bg);
+    color: var(--text-dim);
 }
 .tag-filter-chip.active {
     background: var(--tag-color, #666);
+    border-color: var(--tag-color, #666);
     color: #fff;
+}
+.tag-filter-chip.active .tag-filter-dot {
+    background: #fff;
+}
+.tag-filter-chip.active .tag-filter-count {
+    background: rgba(255, 255, 255, 0.2);
+    color: #fff;
+}
+.tag-filter-clear {
+    font-size: 0.66rem;
+    padding: 0.1rem 0.4rem;
+    border-radius: 10px;
+    border: 1px dashed var(--border);
+    background: transparent;
+    color: var(--text-dim);
+    cursor: pointer;
+}
+.tag-filter-clear:hover {
+    color: var(--text);
+    border-color: var(--text-dim);
 }
 
 /* Group by toolbar */
@@ -3392,44 +3478,112 @@ main:has(.card-templates-page) {
 .deck-group-select:focus { outline: none; border-color: var(--accent); }
 
 /* Tag dots on card rows */
-.card-tags {
-    display: flex;
-    gap: 2px;
-    align-items: center;
-    flex-shrink: 0;
-}
-.card-tag-dot {
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    flex-shrink: 0;
-    opacity: 0.5;
-}
-
-/* Tag edit button on card rows */
+/* Fixed-width tag summary + editor trigger on card rows */
 .card-tag-btn {
-    width: 16px;
-    height: 16px;
-    display: flex;
+    position: relative;
+    display: inline-flex;
     align-items: center;
-    justify-content: center;
+    justify-content: flex-start;
+    gap: 0.25rem;
+    flex: 0 0 6.75rem;
+    width: 6.75rem;
+    min-width: 0;
+    height: 1.35rem;
+    padding: 0 0.4rem;
     background: transparent;
     border: 1px solid transparent;
-    border-radius: 4px;
+    border-radius: 999px;
     color: var(--text-dim);
     cursor: pointer;
+    font-family: inherit;
     font-size: 0.65rem;
-    padding: 0;
     line-height: 1;
-    transition: all 0.15s;
-    flex-shrink: 0;
-    opacity: 0.35;
+    transition: background 0.15s, border-color 0.15s, opacity 0.15s;
+    opacity: 0.45;
 }
-.card-tag-btn:hover {
+.card-tag-btn:hover,
+.card-tag-btn:focus-visible {
     opacity: 1;
     border-color: var(--border);
     background: var(--bg);
     color: var(--text);
+    outline: none;
+}
+.card-tag-btn.empty-tags {
+    justify-content: center;
+}
+.card-tag-btn.has-tags {
+    opacity: 1;
+    border-color: color-mix(in srgb, var(--tag-color, #666) 38%, transparent);
+    background: color-mix(in srgb, var(--tag-color, #666) 10%, transparent);
+}
+.card-tag-btn.has-tags:hover,
+.card-tag-btn.has-tags:focus-visible {
+    background: color-mix(in srgb, var(--tag-color, #666) 18%, transparent);
+    border-color: var(--tag-color, #666);
+}
+.card-tag-summary-empty {
+    font-size: 0.72rem;
+}
+.card-tag-summary-main {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    min-width: 0;
+    max-width: 100%;
+}
+.card-tag-summary-dot {
+    width: 0.45rem;
+    height: 0.45rem;
+    border-radius: 50%;
+    background: var(--tag-color, #666);
+    flex: 0 0 auto;
+}
+.card-tag-summary-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text);
+    font-weight: 600;
+}
+.card-tag-summary-more {
+    flex: 0 0 auto;
+    color: var(--text-dim);
+    font-weight: 600;
+}
+.card-tag-summary-peek {
+    /* Markup source for the fixed-position hover preview. */
+    display: none;
+}
+.tag-hover-preview[hidden] { display: none; }
+.tag-hover-preview {
+    position: fixed;
+    z-index: 1004;
+    min-width: 9rem;
+    max-width: 14rem;
+    padding: 0.35rem 0.45rem;
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+    pointer-events: none;
+    text-align: left;
+}
+.tag-peek-item {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.1rem 0;
+    color: var(--text);
+    font-size: 0.7rem;
+    white-space: nowrap;
+}
+.tag-peek-dot {
+    width: 0.5rem;
+    height: 0.5rem;
+    border-radius: 50%;
+    flex: 0 0 auto;
 }
 
 /* Tag popover */

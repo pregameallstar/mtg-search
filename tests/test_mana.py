@@ -22,6 +22,14 @@ class TestManaSymbols:
     def test_hybrid(self):
         result = mana_symbols("{W/U}")
         assert 'ms-wu' in result
+        # mana-font needs ms-cost to combine the two half-glyphs into one
+        # symbol; without it a hybrid cost renders as two full symbols.
+        assert 'ms-cost' in result
+
+    def test_hybrid_cost_has_one_symbol_per_pip(self):
+        result = mana_symbols("{1}{W/B}{W/B}")
+        assert result.count("<i ") == 3
+        assert 'ms-cost ms-wb' in result
 
     def test_phyrexian(self):
         result = mana_symbols("{W/P}")

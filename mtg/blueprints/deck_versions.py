@@ -95,6 +95,10 @@ def api_versions_snapshot():
             return jsonify({"error": "Deck not found."}), 404
     if not isinstance(deck, dict) or not deck.get("name"):
         return jsonify({"error": "Deck must be a named JSON object."}), 400
+    # A snapshot must belong to the deck it is captured for. The builder sends
+    # its live deck object; a mismatched name would file it under the wrong deck.
+    if name and deck.get("name") != name:
+        return jsonify({"error": "Deck name does not match the deck object."}), 409
     try:
         filename, reason = write_version(_versions_dir(), deck, force=True)
     except OSError as exc:
@@ -112,7 +116,7 @@ def api_version_load():
     filename = _version_filename(request.args.get("filename", ""))
     if not deck_name or not filename:
         return jsonify({"error": "Deck name and filename are required."}), 400
-    snapshot = load_version(_versions_dir(), filename)
+    snapshot = load_version(_versions_dir(), filename, deck_name)
     if snapshot is None:
         return jsonify({"error": "Version not found."}), 404
     return jsonify({"success": True, "deck": snapshot})
@@ -125,7 +129,7 @@ def api_versions_restore():
     filename = _version_filename(body.get("filename", ""))
     if not deck_name or not filename:
         return jsonify({"error": "Deck name and filename are required."}), 400
-    snapshot = load_version(_versions_dir(), filename)
+    snapshot = load_version(_versions_dir(), filename, deck_name)
     if snapshot is None:
         return jsonify({"error": "Version not found."}), 404
     snapshot = dict(snapshot)
@@ -135,6 +139,13 @@ def api_versions_restore():
         with file_lock(path):
             current = read_named_json(path, deck_name)
             if isinstance(current, dict):
+                # Deck Doctor owns the brief/notes. Restoring a pre-brief
+                # snapshot must not wipe them (same policy as /api/deck/save).
+                for key in ("reviewNotes", "reviewNotesUpdatedAt", "deckBrief"):
+                    if key in current:
+                        snapshot[key] = current[key]
+                    else:
+                        snapshot.pop(key, None)
                 # Preserve the pre-restore state so the restore is reversible.
                 write_version(_versions_dir(), current, force=True)
             write_json_atomic(path, snapshot)
@@ -193,7 +204,7 @@ def api_version_diff():
     if not deck_name or not filename:
         return jsonify({"error": "Deck name and filename are required."}), 400
     current = _load_deck(deck_name)
-    snapshot = load_version(_versions_dir(), filename)
+    snapshot = load_version(_versions_dir(), filename, deck_name)
     if current is None:
         return jsonify({"error": "Deck not found."}), 404
     if snapshot is None:

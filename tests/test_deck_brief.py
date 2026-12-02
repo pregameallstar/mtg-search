@@ -192,3 +192,62 @@ def test_normalize_win_plans_strips_labels_and_duplicates():
     assert declared_win_plan_credit({"win_plans": ["combat"]}) is True
     assert declared_win_plan_credit({"win_plans": ["alt_win"]}) is False
     assert suppressed_roles({"win_plans": ["alt_win"]}) == set()
+
+
+# --------------------------------------------------------------------------- #
+# QA deep-dive regressions (R-1, R-4, R-11, R-12)
+# --------------------------------------------------------------------------- #
+
+def test_minimums_and_desires_are_not_read_as_maximum_caps():
+    assert brief_role_caps("Rule 0: minimum 15 lands") == {}
+    assert brief_role_caps("Playgroup requires at least 12 ramp") == {}
+    assert brief_role_caps("I want 20 lands") == {}
+    assert brief_role_caps("5 board wipes minimum") == {}
+    assert brief_role_caps("no fewer than 8 card draw") == {}
+
+
+def test_maximums_still_parse_and_three_digit_caps_are_clamped():
+    assert brief_role_caps("Rule 0: max 100 lands") == {"Lands": 99}
+    assert brief_role_caps("max 123 board wipes") == {"Board Wipe": 99}
+    assert brief_role_caps("at most 2 counterspells") == {"Counterspell": 2}
+    assert brief_role_caps(
+        "Rule 0: max 2 board wipes, at least 10 ramp"
+    ) == {"Board Wipe": 2}
+
+
+def test_structured_brief_notes_win_over_stale_review_notes():
+    deck = _deck(notes="OLD")
+    deck["deckBrief"] = {"version": 1, "notes": "NEW"}
+    assert brief_from_deck(deck)["notes"] == "NEW"
+
+
+def test_suppressed_wincon_is_removed_from_the_health_denominator():
+    deck = _deck()
+    deck["cards"] = [{
+        "name": "Wrath of God", "types": "Sorcery", "type": "Sorcery",
+        "text": "Destroy all creatures.", "manaValue": 4,
+    }]
+    plain = analyze_deck(deck)
+    declared = analyze_deck(deck, win_plans=["combat"])
+    # The declared plan removes Win Condition from the target map, so the roles
+    # average is no longer divided by a target the deck is told it doesn't need.
+    assert declared["health"]["components"]["roles"] >= plain["health"]["components"]["roles"]
+
+
+def test_brief_caps_lower_interaction_denominator():
+    cards = [
+        {"name": "Swords", "types": "Instant", "type": "Instant",
+         "text": "Exile target creature.", "manaValue": 1},
+        {"name": "Wrath", "types": "Sorcery", "type": "Sorcery",
+         "text": "Destroy all creatures.", "manaValue": 4},
+        {"name": "Negate", "types": "Instant", "type": "Instant",
+         "text": "Counter target noncreature spell.", "manaValue": 2},
+    ]
+    deck = _deck()
+    deck["cards"] = cards
+    audit = analyze_deck(
+        deck,
+        brief_caps={"Targeted Removal": 1, "Board Wipe": 1, "Counterspell": 1},
+    )
+    # 1 removal + 1 wipe + 1 counterspell exactly meets the capped target.
+    assert audit["health"]["components"]["interaction"] == 15

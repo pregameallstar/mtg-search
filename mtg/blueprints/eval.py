@@ -59,25 +59,77 @@ import mtg.embed as embed
 eval_bp = Blueprint("eval", __name__, url_prefix="/card/<set_code>/<number>/eval")
 
 
+def _card_ref(set_code, number):
+    return f"{set_code}/{number}"
+
+
+def _cached_entry(set_code, number):
+    """Return this session's cache entry only when it belongs to this card.
+
+    The session eval_key is shared across navigations, so every mutating route
+    must verify ownership before reading or writing it. A stale key from a
+    different card returns None instead of bleeding one commander's analysis
+    into another.
+    """
+    eval_key = session.get("eval_key")
+    if not eval_key:
+        return None
+    cached = _eval_cache.get(eval_key)
+    if not isinstance(cached, dict):
+        return None
+    if cached.get("_card") != _card_ref(set_code, number):
+        return None
+    return cached
+
+
+def _cache_conflicts(set_code, number):
+    """True when the session's cache entry belongs to a different card."""
+    eval_key = session.get("eval_key")
+    if not eval_key:
+        return False
+    cached = _eval_cache.get(eval_key)
+    return isinstance(cached, dict) and cached.get("_card") != _card_ref(set_code, number)
+
+
+def _report_card_matches(data, set_code, number):
+    """Check a saved report's card metadata against the URL card."""
+    ref = _card_ref(set_code, number)
+    if isinstance(data.get("_card"), str):
+        return data["_card"] == ref
+    card = data.get("card")
+    if isinstance(card, dict):
+        report_set = str(card.get("setCode") or card.get("set_code") or "")
+        report_num = str(card.get("number") or "")
+        if report_set or report_num:
+            return report_set == str(set_code) and report_num == str(number)
+    # Older/hand-written reports may omit card metadata; allow them rather than
+    # breaking legitimate files, but never accept a mismatching card record.
+    return True
+
+
+
 @eval_bp.route("/restore", methods=["POST"])
 def commander_eval_restore(set_code, number):
     """Restore eval data from a saved deck into the server-side cache.
     Called by the deck builder when loading a deck that has stored evalData,
     so the eval iframe can re-render without re-running the full pipeline."""
-    body = request.get_json(silent=True) or {}
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return {"error": "JSON body must be an object."}, 400
     eval_data = body.get("evalData")
     if not eval_data:
         return {"error": "No evalData provided."}, 400
+    if not isinstance(eval_data, dict):
+        return {"error": "evalData must be a JSON object."}, 400
 
     key = str(uuid.uuid4())
-    entry = {"_card": f"{set_code}/{number}", "analysis": eval_data}
+    entry = {"_card": _card_ref(set_code, number), "analysis": eval_data}
     # ponytail: deepdives and similar are stored as separate cache keys
     # (not nested in analysis) — extract them so they render correctly.
-    if isinstance(eval_data, dict):
-        if eval_data.get("_deepdives"):
-            entry["deepdives"] = eval_data["_deepdives"]
-        if eval_data.get("_similar"):
-            entry["similar"] = eval_data["_similar"]
+    if eval_data.get("_deepdives"):
+        entry["deepdives"] = eval_data["_deepdives"]
+    if eval_data.get("_similar"):
+        entry["similar"] = eval_data["_similar"]
     cache_put(key, entry)
     session["eval_key"] = key
     return {"success": True, "key": key}
@@ -126,13 +178,12 @@ def commander_eval(set_code, number):
 
     # Pick up analysis from server-side cache if previously completed via AJAX.
     # ponytail: validate cached analysis belongs to this card — session bleeds across navigations.
-    eval_key = session.get("eval_key")
-    cached = _eval_cache.get(eval_key, {}) if eval_key else {}
-    stale = cached.get("_card") != f"{set_code}/{number}"
-    if stale:
-        cached = {}
+    cached = _cached_entry(set_code, number) or {}
     analysis = cached.get("analysis")
     error = cached.get("error")
+    if analysis is not None and not isinstance(analysis, dict):
+        error = "Cached analysis was not a JSON object; re-run Analyze."
+        analysis = None
 
     # Load from saved report if ?report=<filename> param
     loaded_from = None
@@ -146,11 +197,16 @@ def commander_eval(set_code, number):
                     report_data = json.load(f)
                 if not isinstance(report_data, dict):
                     raise ValueError("report is not an object")
+                if not _report_card_matches(report_data, set_code, number):
+                    raise ValueError("report belongs to another card")
                 analysis = report_data.get("analysis", {})
+                if not isinstance(analysis, dict):
+                    raise ValueError("analysis is not an object")
                 loaded_from = report_filename
             except (FileNotFoundError, json.JSONDecodeError, OSError, ValueError):
-                error = "Saved report not found or unreadable."
+                error = "Saved report not found, unreadable, or for another card."
                 report_data = None
+                analysis = None
 
     # Seed eval_key + _eval_cache so deepdive/save routes have access to the
     # analysis. Always seed when loading a report from disk so the cache belongs
@@ -199,8 +255,16 @@ def commander_eval(set_code, number):
 
 @eval_bp.route("/progress")
 def eval_progress(set_code, number):
-    """Poll for analysis progress — returns {step, total, label}."""
-    key = session.get("eval_progress_key")
+    """Poll for analysis progress — returns {step, total, label}.
+
+    Each open tab passes its own ``progress_key`` so two cards (or two tabs on
+    the same card) never read each other's progress.
+    """
+    key = (
+        request.args.get("progress_key")
+        or session.get("eval_progress_key")
+        or _card_ref(set_code, number)
+    )
     data = _progress_cache.get(key) if key else None
     return jsonify(data if data else {"step": 0, "total": 0, "label": "Waiting…"})
 
@@ -214,7 +278,11 @@ def commander_eval_analyze(set_code, number):
     llm_base_url = (session.get("llm_base_url") or os.environ.get("LLM_BASE_URL", ""))
     llm_model = (session.get("llm_model") or os.environ.get("LLM_MODEL", ""))
 
-    progress_key = session.get("eval_progress_key")
+    progress_key = (
+        request.args.get("progress_key")
+        or session.get("eval_progress_key")
+        or _card_ref(set_code, number)
+    )
     def _step(n, label):
         if progress_key:
             _progress_cache[progress_key] = {"step": n, "total": 6, "label": label}
@@ -369,6 +437,8 @@ def commander_eval_analyze(set_code, number):
                     base_url=llm_base_url or None,
                     model=llm_model or None,
                 )
+                if not isinstance(analysis, dict):
+                    raise ValueError("LLM returned a non-object analysis.")
                 break
             except (json.JSONDecodeError, ValueError):
                 if attempt == 0:
@@ -401,7 +471,8 @@ def commander_eval_analyze(set_code, number):
                 base_url=llm_base_url or None,
                 model=llm_model or None,
             )
-            analysis["_verification"] = verification
+            if isinstance(verification, dict):
+                analysis["_verification"] = verification
         except Exception:
             # If verification fails, still return the analysis without it
             pass
@@ -429,13 +500,23 @@ def commander_eval_deepdive(set_code, number):
     llm_base_url = (session.get("llm_base_url") or os.environ.get("LLM_BASE_URL", ""))
     llm_model = (session.get("llm_model") or os.environ.get("LLM_MODEL", ""))
 
-    body = request.get_json(silent=True) or {}
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify({"error": "JSON body must be an object."}), 400
     expand_type = body.get("type", "")
     expand_name = body.get("name", "")
     expand_desc = body.get("description", "")
 
     if not expand_name or expand_type not in ("strategy", "unique_build"):
         return jsonify({"error": "Missing name or invalid type."}), 400
+
+    if _cache_conflicts(set_code, number):
+        return jsonify({
+            "error": (
+                "The cached analysis belongs to a different card. "
+                "Re-run Analyze on this card first."
+            )
+        }), 409
 
     card = db.execute("""
         SELECT c.*, ci.scryfallId
@@ -612,6 +693,8 @@ def commander_eval_deepdive(set_code, number):
                     base_url=llm_base_url or None,
                     model=llm_model or None,
                 )
+                if not isinstance(data, dict):
+                    raise ValueError("LLM returned a non-object deepdive.")
                 break
             except (json.JSONDecodeError, ValueError):
                 if attempt == 0:
@@ -641,7 +724,8 @@ def commander_eval_deepdive(set_code, number):
                 base_url=llm_base_url or None,
                 model=llm_model or None,
             )
-            data["_verification"] = verification
+            if isinstance(verification, dict):
+                data["_verification"] = verification
         except Exception:
             pass  # ponytail: verification is best-effort; deepdive still ships
 
@@ -683,7 +767,7 @@ def commander_eval_deepdive(set_code, number):
 
         # Stash deepdive result so it gets included when the report is saved
         eval_key = session.get("eval_key")
-        if eval_key:
+        if eval_key and _cached_entry(set_code, number) is not None:
             with _cache_lock:
                 if eval_key in _eval_cache:
                     cache_entry = _eval_cache[eval_key]
@@ -714,8 +798,18 @@ def commander_eval_similar(set_code, number):
       - method: "legacy" — TF-IDF strictness-loosening loop
     """
     db = get_db()
-    body = request.get_json(silent=True) or {}
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify({"error": "JSON body must be an object."}), 400
     method = body.get("method") or session.get("eval_similar_method", "embed")
+
+    if _cache_conflicts(set_code, number):
+        return jsonify({
+            "error": (
+                "The cached analysis belongs to a different card. "
+                "Re-run Analyze on this card first."
+            )
+        }), 409
 
     card = db.execute("""
         SELECT c.*, ci.scryfallId
@@ -738,9 +832,9 @@ def commander_eval_similar(set_code, number):
             # ponytail: fall back to legacy if embeddings unavailable
             results, progress = eval_similar_legacy(db, card, db_path(DATABASE))
 
-    # ponytail: stash in cache so save picks it up
+    # ponytail: stash in cache so save picks it up (only for this card's entry)
     eval_key = session.get("eval_key")
-    if eval_key:
+    if eval_key and _cached_entry(set_code, number) is not None:
         with _cache_lock:
             if eval_key in _eval_cache:
                 cache_update_locked(eval_key, similar=results)
@@ -751,10 +845,17 @@ def commander_eval_similar(set_code, number):
 @eval_bp.route("/save", methods=["POST"])
 def commander_eval_save(set_code, number):
     """Save eval report to disk."""
-    eval_key = session.get("eval_key")
-
-    cached = _eval_cache.get(eval_key)
-    if not cached or "analysis" not in cached:
+    cached = _cached_entry(set_code, number)
+    if cached is None:
+        if _cache_conflicts(set_code, number):
+            return jsonify({
+                "error": (
+                    "The cached analysis belongs to a different card. "
+                    "Re-run Analyze on this card before saving."
+                )
+            }), 409
+        return jsonify({"error": "No analysis found in cache."}), 400
+    if "analysis" not in cached or not isinstance(cached.get("analysis"), dict):
         return jsonify({"error": "No analysis found in cache."}), 400
 
     db = get_db()
@@ -798,8 +899,10 @@ def commander_eval_save(set_code, number):
 @eval_bp.route("/load", methods=["POST"])
 def commander_eval_load(set_code, number):
     """Load a saved analysis report from disk."""
-    body = request.get_json(silent=True) or {}
-    filename = body.get("filename", "").strip()
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify({"error": "JSON body must be an object."}), 400
+    filename = str(body.get("filename") or "").strip()
     if not filename or ".." in filename or "/" in filename:
         return jsonify({"error": "Invalid filename."}), 400
 
@@ -811,5 +914,12 @@ def commander_eval_load(set_code, number):
         return jsonify({"error": "Report not found or unreadable."}), 404
     if not isinstance(data, dict):
         return jsonify({"error": "Report is not a JSON object."}), 404
+    if not _report_card_matches(data, set_code, number):
+        return jsonify({
+            "error": "This report belongs to a different card."
+        }), 409
+    analysis = data.get("analysis", {})
+    if not isinstance(analysis, dict):
+        return jsonify({"error": "Report analysis is not a JSON object."}), 409
 
-    return jsonify({"success": True, "analysis": data.get("analysis", {})})
+    return jsonify({"success": True, "analysis": analysis})

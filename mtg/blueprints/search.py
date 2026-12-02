@@ -9,7 +9,14 @@ import sys
 from flask import Blueprint, render_template, request, abort, send_file, jsonify, session, redirect, url_for
 from werkzeug.datastructures import MultiDict
 
-from mtg.shared import get_db, _db_ready, IMAGE_DIR, DATABASE, db_path
+from mtg.shared import (
+    get_db,
+    _db_ready,
+    db_unavailable_response,
+    IMAGE_DIR,
+    DATABASE,
+    db_path,
+)
 from mtg.card_query import (
     CAN_BE_COMMANDER_SQL,
     NAME_EXPR,
@@ -29,6 +36,21 @@ from mtg.images import (
 )
 
 search_bp = Blueprint("search", __name__)
+
+
+# Routes that need the cards table. Landing/search routes handle a missing DB
+# themselves (they render the unseeded banner); deep links that would otherwise
+# raise "no such table: cards" return a clean 503 instead (report S-7).
+_DB_DEPENDENT_ENDPOINTS = {"search.card_detail", "search.card_autocomplete"}
+
+
+@search_bp.before_request
+def _require_card_db():
+    if request.endpoint not in _DB_DEPENDENT_ENDPOINTS or _db_ready():
+        return None
+    if request.endpoint == "search.card_autocomplete":
+        return jsonify([]), 503
+    return db_unavailable_response()
 
 
 # === Routes ===
@@ -360,6 +382,11 @@ def serve_image(size, face, c1, c2, scryfall_id):
         or size not in VALID_IMAGE_SIZES
         or face not in VALID_IMAGE_FACES
     ):
+        abort(404)
+    # c1/c2 are derived from the UUID by card_image_url/fetch_scryfall_image.
+    # Reject mismatches so a caller cannot request an arbitrary path segment and
+    # force a cache miss/refetch under a URL that is never used (report I-5).
+    if (c1.lower(), c2.lower()) != (scryfall_id[0].lower(), scryfall_id[1].lower()):
         abort(404)
     image_dir = os.path.join(
         os.path.dirname(os.path.abspath(__file__)), "..", "..", IMAGE_DIR,

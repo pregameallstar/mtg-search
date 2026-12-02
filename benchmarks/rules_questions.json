@@ -1,0 +1,156 @@
+{
+  "version": 1,
+  "notes": "Rules benchmark for the local Comprehensive Rules database. Expected numbers are the answer rules; search recall@5 counts a hit if any expected number is in the top 5. Exact-hit uses the first expected number with get_rule.",
+  "questions": [
+    {
+      "id": "r01",
+      "question": "how many cards in a Commander deck",
+      "expected": [
+        "903.5a"
+      ]
+    },
+    {
+      "id": "r02",
+      "question": "can I respond after blockers are declared",
+      "expected": [
+        "509.2",
+        "509.3"
+      ]
+    },
+    {
+      "id": "r03",
+      "question": "what does deathtouch do to trample damage",
+      "expected": [
+        "702.2b",
+        "702.2c",
+        "702.2d",
+        "702.19a",
+        "702.19b"
+      ]
+    },
+    {
+      "id": "r04",
+      "question": "legend rule",
+      "expected": [
+        "704.5j"
+      ]
+    },
+    {
+      "id": "r05",
+      "question": "what is suspend",
+      "expected": [
+        "702.62"
+      ]
+    },
+    {
+      "id": "r06",
+      "question": "how does trample assign combat damage",
+      "expected": [
+        "702.19b"
+      ]
+    },
+    {
+      "id": "r07",
+      "question": "when do I draw a card during my turn",
+      "expected": [
+        "504.1",
+        "121.1"
+      ]
+    },
+    {
+      "id": "r08",
+      "question": "can I cast an instant on my opponent's turn",
+      "expected": [
+        "117.1a",
+        "117.1b"
+      ]
+    },
+    {
+      "id": "r09",
+      "question": "what is summoning sickness",
+      "expected": [
+        "302.6"
+      ]
+    },
+    {
+      "id": "r10",
+      "question": "how many commanders can I have",
+      "expected": [
+        "903.3"
+      ]
+    },
+    {
+      "id": "r11",
+      "question": "commander damage 21",
+      "expected": [
+        "903.10a"
+      ]
+    },
+    {
+      "id": "r12",
+      "question": "what is prowess",
+      "expected": [
+        "702.108"
+      ]
+    },
+    {
+      "id": "r13",
+      "question": "what does flying do",
+      "expected": [
+        "702.9",
+        "702.9b"
+      ]
+    },
+    {
+      "id": "r14",
+      "question": "what is double strike",
+      "expected": [
+        "702.4"
+      ]
+    },
+    {
+      "id": "r15",
+      "question": "what happens when a creature dies",
+      "expected": [
+        "700.4"
+      ]
+    },
+    {
+      "id": "r16",
+      "question": "what is a state-based action",
+      "expected": [
+        "704.1"
+      ]
+    },
+    {
+      "id": "r17",
+      "question": "what is partner",
+      "expected": [
+        "702.124",
+        "702.124a",
+        "702.124i"
+      ]
+    },
+    {
+      "id": "r18",
+      "question": "what is a token",
+      "expected": [
+        "111.1"
+      ]
+    },
+    {
+      "id": "r19",
+      "question": "how many cards in a constructed deck",
+      "expected": [
+        "100.2a"
+      ]
+    },
+    {
+      "id": "r20",
+      "question": "how many cards in a limited deck",
+      "expected": [
+        "100.2b"
+      ]
+    }
+  ]
+}

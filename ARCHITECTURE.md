@@ -22,7 +22,7 @@ web app** — effectively a personal Scryfall replica plus LLM-powered tooling.
 | LLM | `openai` + `anthropic` SDKs behind one `generate()` function |
 | Embeddings | `sentence-transformers` `all-MiniLM-L6-v2` → 384-dim vectors, `numpy` `.npy` on disk |
 | Search infra | Self-hosted **SearXNG** (HTTP) for web research |
-| Agent API | **MCP server** (FastMCP) exposing `semantic_search` / `keyword_search` / `get_card`, wrapped by an **MCPO** SSE→OpenAPI proxy |
+| Agent API | **MCP server** (FastMCP) exposing `semantic_search` / `search_cards` / `get_card`, wrapped by an **MCPO** SSE→OpenAPI proxy |
 | Deployment | **Docker Compose**: one `app` container (Flask + MCP SSE + MCPO) + one `searxng` container |
 
 Scale: ~5,100 loc Python, ~5,000 loc templates, ~3,900 loc JS, ~3,700 loc CSS.
@@ -93,7 +93,7 @@ mtg/
   eval_helpers.py       eval similarity backends, placeholder detection, deepdive autosave
   ingest.py             DB upload → validate → dedup → replace → rebuild embeddings (pure)
   dedup.py              dedup one row/unique English card (pure)
-  mcp_server.py         FastMCP server: semantic_search, keyword_search, search_cards, get_card
+  mcp_server.py         FastMCP server: semantic_search, search_cards, get_card
   mcp_control.py        MCP process management (port_alive, restart_mcp)
 templates/              Jinja2 templates (all extend base.html)
 static/
@@ -467,33 +467,45 @@ These are where changes in one tool silently break another:
 | `eval_cache.py` | in-memory FIFO caches + lock | eval |
 | `eval_helpers.py` | `eval_similar_embed/legacy`, `get_commander_filter_sets()` (10-min TTL), `is_placeholder_name()`, deepdive autosave | eval |
 | `ingest.py` / `dedup.py` | DB upload → validate → dedup → replace → rebuild | config |
-| `mcp_server.py` | FastMCP `semantic_search`, `keyword_search`, `get_card` | standalone process |
+| `mcp_server.py` | FastMCP `semantic_search`, `search_cards`, `get_card` | standalone process |
 | `mcp_control.py` | `port_alive()`, `restart_mcp()` | config, docker-entrypoint |
 
 ---
 
 ## 9. MCP server (`mtg/mcp_server.py`, 403 loc)
 
-Standalone FastMCP server exposing seven tools to LLM agents, backed by
+Standalone FastMCP server exposing fourteen tools to LLM agents, backed by
 `embed.find()` and raw SQL. **No Flask, no auth, read-only for cards; deck tools
 are read-only.** Long `instructions` string encodes the tool-selection
 heuristics: `semantic_search` for "what a card does" (mechanics),
-`keyword_search` for attributes/name-fragments, `get_card` for full detail,
+`search_cards` for attributes/name-fragments/exact oracle text, `get_card` for full detail,
 and `list_decks`/`get_deck` for saved-deck inspection.
 
 - `semantic_search(query, color_identity, card_type, mana_value_min/max, limit)` —
   embed search (top_k=800) + CI subset + type substring + MV range filters.
 - `search_cards(...)` — structured search using the canonical `card_query`
   builder: colors, MV, rarity, legality, Game Changer, EDHREC, salt, sort.
-- `keyword_search(...)` — literal LIKE over name/type/oracle, deduped by name via
-  `ROW_NUMBER()` picking the latest printing.
+- `find_commanders(strategy, color_identity, ...)` — composes oracle-fragment
+  searches from `mtg/strategy_patterns.json`, ranks by fragments matched then
+  EDHREC rank, and reports `matchedOn`; unknown strategies fall back to
+  semantic_search.
+- `find_cards_by_effect(effect, ...)` — composes families from
+  `mtg/effect_patterns.json` plus derived content fragments, ranks by family
+  fragments then derived fragments then EDHREC, and reports `matchedOn`.
+- `search_rules` / `get_rule` / `rules_version` / `search_glossary` /
+  `get_term` — local FTS5 rules and glossary database (`rules.sqlite`), built by
+  `scripts/ingest_rules.py` and `scripts/ingest_glossary.py`.
 - `get_card(name)` — full detail incl. rulings + legalities.
 - `review_deck(name, include_candidates)` — deterministic Deck Doctor audit;
   optional candidates/cuts; no LLM, no writes.
 
-Runs `stdio` (default) or `--transport sse --port 8765` (LAN, CORS `*`, DNS-rebinding
-protection off). MCPO (`mcpo`) fronts the SSE endpoint as an OpenAPI proxy on `:8000`
-for OpenWebUI. `mcp_control.py` provides the restart logic used by the config page.
+Runs `stdio` (default) or `--transport sse --port 8765`. HTTP transports keep
+DNS-rebinding protection enabled with explicit loopback/LAN hosts; set
+`MCP_ALLOWED_HOSTS`/`MCP_ALLOWED_ORIGINS` (or `MCP_CORS_ORIGINS`) when publishing
+the port on a LAN address. MCPO (`mcpo`) fronts the SSE endpoint as an OpenAPI
+proxy on `:8000` for OpenWebUI. `mcp_control.py` provides the restart logic used
+by the config page; under Docker the entrypoint is the supervisor and owns the
+PID files.
 
 ---
 
@@ -513,8 +525,9 @@ overlay `app.py`, `mtg/`, `templates/`, `static/`, `decks/`, `card_templates/`,
 `prices/` — live edit, no rebuild.
 
 Key env vars: `SEARXNG_URL`, `LLM_BACKEND`/`LLM_BASE_URL`/`LLM_MODEL`/`LLM_API_KEY`,
-`SECRET_KEY`, `PORT`, `MCP_SSE_PORT`, `MCPO_PORT`, `MCP_HOST`, `MTG_DATABASE`
-(MCP only), `PRICING_STORE`.
+`SECRET_KEY`, `PORT`, `MCP_SSE_PORT`, `MCPO_PORT`, `MCP_HOST`,
+`MCP_ALLOWED_HOSTS`/`MCP_ALLOWED_ORIGINS`, `MTG_DATABASE` (Flask + MCP),
+`PRICING_STORE`, `PRICING_FETCH_WORKERS`.
 
 ---
 

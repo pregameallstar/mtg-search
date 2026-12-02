@@ -62,7 +62,7 @@
 
     <div style="display:flex; gap:0.5rem; justify-content:center; margin-bottom: 1rem;">
         <button type="button" id="clear-commander" class="eval-clear-btn">Clear</button>
-        {% if analysis %}
+        {% if analysis is mapping %}
         <button type="button" id="find-similar" class="eval-clear-btn" style="background:#1a3d1a; border-color:#2d5a2d;">Find Similar</button>
         {% if not loaded_from %}
         <button type="button" id="save-report" class="eval-clear-btn" style="background:#1a3d1a; border-color:#2d5a2d;">Save Report</button>
@@ -128,9 +128,9 @@
     </div>
     {% endif %}
 
-    {% if analysis %}
+    {% if analysis is mapping %}
 
-    {% set pipeline = analysis.get('_pipeline', {}) %}
+    {% set pipeline = analysis.get('_pipeline') if analysis.get('_pipeline') is mapping else {} %}
     {% if pipeline %}
     {% set embed_ok = pipeline.get('embed') is none or pipeline.get('embed', 0) > 0 %}
     {% set ws_total = pipeline.get('web_search', {}).values() | sum %}
@@ -143,7 +143,7 @@
     {% endif %}
 
     {% set verification = analysis.get('_verification', {}) %}
-    {% if verification.get('warnings') %}
+    {% if verification is mapping and verification.get('warnings') %}
     <div class="eval-notice verification-warnings">
         <strong>🔍 Verification warnings (rules-check pass):</strong>
         <ul style="margin: 0.5rem 0 0 1.25rem; padding: 0;">
@@ -373,9 +373,9 @@
             brackets: {{ analysis.get('brackets', []) | tojson }},
             _verification: {{ analysis.get('_verification', {}) | tojson }},
             _pipeline: {
-                embed: {{ ((analysis.get('_pipeline') or {}).get('embed') or 0) | tojson }},
-                web_search: {{ ((analysis.get('_pipeline') or {}).get('web_search') or {}) | tojson }},
-                web_search_up: {{ ((analysis.get('_pipeline') or {}).get('web_search_up', False)) | tojson }}
+                embed: {{ (pipeline.get('embed') or 0) | tojson }},
+                web_search: {{ (pipeline.get('web_search') or {}) | tojson }},
+                web_search_up: {{ (pipeline.get('web_search_up', False)) | tojson }}
             },
             _deepdives: {% if saved_deepdives %}{{ saved_deepdives | tojson }}{% else %}{}{% endif %},
             _similar: {% if similar %}{{ similar | tojson }}{% else %}null{% endif %},
@@ -405,8 +405,11 @@
         var btn = document.getElementById('analyze-btn');
         var loading = document.getElementById('analyze-loading');
         if (btn) {
-            var analyzeUrl = window.location.pathname.replace(/\/$/, '') + '/analyze';
-            var progressUrl = window.location.pathname.replace(/\/eval.*/, '/eval/progress');
+            var progressKey = {{ progress_key | tojson }};
+            var analyzeUrl = window.location.pathname.replace(/\/$/, '') + '/analyze'
+                + '?progress_key=' + encodeURIComponent(progressKey);
+            var progressUrl = window.location.pathname.replace(/\/eval.*/, '/eval/progress')
+                + '?progress_key=' + encodeURIComponent(progressKey);
 
             btn.addEventListener('click', function(e) {
                 e.preventDefault();

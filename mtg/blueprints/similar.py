@@ -8,13 +8,67 @@ from flask import (
 )
 
 from mtg.shared import (
-    get_db, DATABASE, db_path, color_identity_subset,
-    VALID_FORMATS, _load_card, _latest_printing,
+    get_db,
+    DATABASE,
+    db_path,
+    color_identity_subset,
+    db_unavailable_response,
+    _db_ready,
+    VALID_FORMATS,
+    _load_card,
+    _latest_printing,
 )
 from mtg.similarity import get_idf, extract_terms, split_csv, score_similarity
 import mtg.embed as embed
 
 similar_bp = Blueprint("similar", __name__)
+
+# Similarity pages query the cards table; without it they would 500. Landing
+# pages keep their own unseeded handling (report S-7).
+_DB_DEPENDENT_ENDPOINTS = {"similar.similar_landing", "similar.similar_cards"}
+
+
+@similar_bp.before_request
+def _require_card_db():
+    if request.endpoint not in _DB_DEPENDENT_ENDPOINTS or _db_ready():
+        return None
+    if request.endpoint == "similar.similar_landing":
+        if request.method == "POST":
+            return jsonify({"error": "Database not seeded."}), 503
+        return (
+            render_template(
+                "similar_landing.html",
+                set_code=None,
+                by_name="",
+                by_name_error=False,
+                db_unseeded=True,
+            ),
+            503,
+        )
+    return db_unavailable_response()
+
+
+def _embed_candidate(card, base_card, factors, mv_min, mv_max):
+    """Return True when an embedding hit passes the embed-mode gates.
+
+    Embedding metadata deliberately stores the raw DB fields (``type`` line,
+    ``colorIdentity``, ``manaValue``); older indexes have no ``types`` key, so
+    the type gate derives types from the type line via ``embed.card_types``.
+    Color identity is compared against the base card's raw CI string, which
+    ``color_identity_subset`` normalizes case (report S-1).
+    """
+    cand_mv = card.get("manaValue")
+    if cand_mv is not None and (cand_mv < mv_min or cand_mv > mv_max):
+        return False
+    cand_ci = (card.get("colorIdentity") or "").strip()
+    if not color_identity_subset(cand_ci, base_card.get("colorIdentity") or ""):
+        return False
+    if factors.get("use_types"):
+        base_types = base_card.get("_t") or set()
+        cand_types = split_csv(embed.card_types(card))
+        if base_types and not (base_types & cand_types):
+            return False
+    return True
 
 
 @similar_bp.route("/similar", methods=["GET", "POST"])
@@ -188,6 +242,7 @@ def similar_cards(set_code, number):
     base_card["_kw"] = split_csv(base_card["keywords"])
     base_card["_sub"] = split_csv(base_card["subtypes"])
     base_card["_st"] = split_csv(base_card["supertypes"])
+    # Pre-computed for the legacy TF-IDF path (score_similarity reads _ci).
     base_card["_ci"] = split_csv(base_card["colorIdentity"])
     # ponytail: pre-compute IDF sum once, not per-candidate.
     idf = get_idf(db_path(DATABASE))
@@ -217,20 +272,11 @@ def similar_cards(set_code, number):
                 candidates = embed.find(db_path(DATABASE), base_card.get("text") or "", top_k=200)
                 candidates = [c for c in candidates if c["name"] != base_card["name"]]
                 for c in candidates:
-                    c_mv = c.get("manaValue")
-                    if c_mv is not None and (c_mv < mv_min or c_mv > mv_max):
+                    if not _embed_candidate(c, base_card, factors, mv_min, mv_max):
                         continue
-                    cand_ci = (c.get("colorIdentity") or "").strip()
-                    if not color_identity_subset(cand_ci, base_card["_ci"]):
-                        continue
-                    if factors.get("use_types"):
-                        cand_t = split_csv(c.get("types") or "")
-                        base_t = base_card.get("_t")
-                        if base_t and not (base_t & cand_t):
-                            continue
                     # Look up setCode/number for URL
                     row = db.execute(
-                        "SELECT c.uuid, c.setCode, c.number, c.manaCost, c.manaValue, c.type, c.types, c.supertypes, "
+                        "SELECT c.uuid, c.name, c.setCode, c.number, c.manaCost, c.manaValue, c.type, c.types, c.supertypes, "
                         "c.subtypes, c.keywords, c.colors, c.colorIdentity, c.rarity, c.text, "
                         "ci.scryfallId, s.name as setName, s.releaseDate "
                         "FROM cards c "

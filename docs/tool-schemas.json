@@ -1,0 +1,723 @@
+{
+  "server": {
+    "name": "mtg-search",
+    "version": "1.29.0"
+  },
+  "instructions": "Magic: The Gathering card search engine with fourteen tools:\nsemantic_search, search_cards, find_commanders, find_cards_by_effect, get_card,\nlist_decks, get_deck, review_deck, deck_cards, search_rules, get_rule,\nrules_version, search_glossary, and get_term.\n\nCRITICAL — NO HALLUCINATION:\n- Every card name, mana value, color identity, type, and oracle text you\n  report MUST come from a tool result. Never fill in card details from\n  training data — the tools are the only source of truth.\n- If a tool returns nothing, say so. Never invent cards to satisfy a query.\n- When building a table or list, copy each field verbatim from the tool\n  response. Do not paraphrase, summarize, or \"correct\" oracle text.\n- If you didn't call a tool for a card, you cannot know anything about it.\n\nTOOL SELECTION — pick based on query SHAPE, not just content:\n\nQuery is about WHAT a card DOES (mechanics, gameplay concepts):\n  → semantic_search. Describe the mechanic literally:\n    \"Aristocrats\" → \"sacrifice a creature to drain opponents\"\n    \"Voltron\"     → \"equip and aura synergy, combat damage trigger\"\n    \"Landfall\"    → \"whenever a land enters the battlefield\"\n    \"Wheels\"      → \"each player discards their hand and draws seven cards\"\n    \"Stax\"        → \"opponents' spells cost more, permanents enter tapped\"\n    \"Group Hug\"   → \"each player draws additional cards\"\n    \"Group Slug\"  → \"whenever an opponent does something, they lose life\"\n    \"Superfriends\"→ \"planeswalker synergy and proliferate\"\n    \"Spellslinger\"→ \"whenever you cast an instant or sorcery\"\n    \"Reanimator\"  → \"return target creature card from graveyard to battlefield\"\n    \"Blink\"       → \"exile target creature then return it to the battlefield\"\n    \"Go-wide\"     → \"create multiple creature tokens\"\n    \"Go-tall\"     → \"put +1/+1 counters on target creature, double power\"\n    \"Mill\"        → \"target player puts cards from library into graveyard\"\n    \"+1/+1 counters\" → \"put a +1/+1 counter on target creature\"\n\n  semantic_search returns the NEAREST matches, NOT an exhaustive list. Do not\n  use it to answer \"how many\" or \"list all\"; use search_cards for enumerable\n  criteria. It defaults to Commander-legal paper cards (legal_only=true) and\n  to color_identity_rule=\"within\": color_identity=\"U,B\" means the card's\n  identity is a subset of {U,B}.\n\nQuery is about card ATTRIBUTES (colors, type, MV, name, exact oracle text):\n  → search_cards, which scans the whole database:\n    ✓ \"artifacts MV <= 3\"      → search_cards(type_line=\"Artifact\", mana_value_max=3)\n    ✓ \"named 'Sword of'\"       → search_cards(name=\"Sword of\")\n    ✓ \"whenever you draw\"      → search_cards(oracle=\"whenever you draw\")\n    ✓ \"exactly 3 colors\"       → search_cards(color_identity=\"WUB\",\n                                              color_identity_rule=\"exact\")\n  In search_cards, query= is a soft relevance hint (it cannot zero out a valid\n  structured filter set); oracle= is the exact substring filter and can return\n  zero. Explicit filters take precedence over query ranking.\n  Both search_cards and semantic_search default to color_identity_rule=\"within\"\n  (the card identity is a subset of the requested colors). Use \"at_least\" to\n  require the card to contain all requested colors, or \"exact\" for equality.\n  search_cards also accepts role=... (Ramp, Card Draw, Targeted\n  Removal, Board Wipe, Tutor, Protection, Recursion, Win Condition) for\n  enumerable strategy queries.\n\nSTRATEGY COMMANDERS — when the question is \"which commanders suit a <strategy>\n  deck in these colours?\", use find_commanders(strategy=\"voltron\",\n  color_identity=\"UBG\"). It composes oracle-fragment searches for known\n  strategies and explains each match in \"matchedOn\"; do not try to express a\n  strategy as a single search_cards filter. If the strategy is unknown it falls\n  back to semantic_search and sets strategyUnmatched=true.\n\nEFFECT QUERIES — for \"cards that reduce artifact costs\", \"reanimate in BW\",\n  \"grant haste\", \"token on draw\" and similar, use find_cards_by_effect(effect=...,\n  color_identity=..., type_line=...). One exact oracle substring is not an\n  existence proof: find_cards_by_effect composes effect families plus derived\n  fragments, reports matchedOn, and falls back to semantic_search with\n  effectUnmatched=true only when nothing matches.\n\nRULES & TERMS — for \"how does X work\", timing, priority, combat, or format\n  rules, use search_rules(query=...); fetch an exact rule and its subrules with\n  get_rule(number). Use search_glossary/get_term for keyword definitions and\n  rules_version for the installed version/date. Do not guess rules from training\n  data: the local rules database is the source of truth. Use source=\"commander\"\n  for Commander format/bracket material, source=\"cr\" for general rules.\n\nQuery mixes mechanics + attributes (most common):\n  → semantic_search with card_type/color_identity/mana_value filters set:\n    \"mana rocks <= 3 MV\" →\n       semantic_search(query=\"mana rock with utility beyond mana\",\n                       card_type=\"Artifact\", mana_value_max=3)\n    \"+1/+1 counter commander, MV ≤ 3\" →\n       semantic_search(query=\"+1/+1 counter synergy commander\",\n                       card_type=\"Legendary Creature\", mana_value_max=3)\n    \"3-color +1/+1 counter commander, MV ≤ 4\" →\n       semantic_search(query=\"+1/+1 counter synergy commander\",\n                       color_identity=\"WUB\"/\"UBR\"/etc., mana_value_max=4)\n    Tip: for \"exactly N colors\", use search_cards with\n    color_identity_rule=\"exact\" instead of guessing combinations.\n\nSETS — every search tool accepts set_code (e.g. \"FIC\") to restrict results to a\n  set, and compact results include setCode / setName / number. Use this for\n  \"what new cards from set XYZ help my deck?\" instead of scanning client-side.\n\nCOMPACT RESPONSES — search tools, get_deck, review_deck and deck_cards default\n  to compact output sized for a small context window. Compact search rows carry\n  name, manaValue, type, colorIdentity, oracle text, setCode, setName, number\n  (and score for semantic_search); use fields=[...] to drop columns. Every tool\n  has a hard response cap and returns an explicit \"truncated\": true marker with\n  a hint when a query is too broad.\n\nDECKS — get_deck(compact=true) returns one line per card\n  (qty|name|type|mv|ci|set) plus a set-code legend; pass include_oracle=true\n  to append oracle text, or include_sections=true to list maybeboard/sideboard\n  cards. review_deck(compact=true) returns only the audit summary. Use\n  deck_cards for targeted questions (\"how many Equipment do I have?\", \"which\n  cards cost 2 or less?\") instead of pulling the whole deck. deck_cards counts\n  the main board by default but always reports other boards in \"sections\";\n  include_sections=true returns their rows too. Equipment rows include\n  equip_cost (raw) and equip_cost_value (numeric, safe to average).\n\nget_card — fetch full details (rulings, legalities, P/T, loyalty, set info)\n  by exact English name. Use after identifying candidates.\n\nFILTERS — apply during semantic_search/search_cards; do not post-filter:\n- color_identity: short form \"W\", \"UG\", \"UBR\", \"WUBRG\"; empty = any color.\n  Both search_cards and semantic_search default to \"within\" (subset): \"cards\n  in U/B\" means identity is a subset of {U,B}. Colorless cards are included\n  (they are legal in any deck) and a semantic_search note says so; colored\n  matches are ordered first. Use color_identity_rule=\"at_least\" to require the\n  card to contain all requested colors, or \"exact\" for equality.\n- card_type: substring match against the full type line (case-insensitive).\n  \"Legendary Creature\" matches \"Legendary Creature — Human Warrior\", etc.\n- mana_value_min / mana_value_max: mana value range (inclusive). Defaults\n  are 0–99 (no filter).\n- legal_only (semantic_search): default true excludes cards that are not\n  Commander-legal paper cards (Vanguard, Mystery Booster playtest, un-sets,\n  Arena/MTGO-only). Set false to opt out; use format=\"modern\" etc. to change\n  the legality check.\n- min_score (semantic_search): results below this similarity score are dropped.\n  The default is 0.0.\n\nIMPORTANT BEHAVIORS:\n- semantic_search returns oracle_text for every card. ALWAYS read it — do not\n  rely on card names alone. The embedding model catches mechanical cousins,\n  which means a searched-for name might not appear in the text.\n- If semantic_search returns nothing useful, broaden the mechanical description\n  (fewer specifics, wider concept), then use search_cards(oracle=...) for exact\n  text or search_cards for attribute queries.\n- The database covers ~35,000 unique English cards across all of Magic's\n  history. Be thorough before concluding a card does not exist.\n- When suggesting cards for a Commander deck, always verify color_identity\n  compatibility. Cards in the 99 must have a color identity that is a subset\n  of the commander's color identity.\n- semantic_search default limit is 8. Raise it only when you intend to re-rank\n  a larger candidate pool yourself; the results are still not exhaustive.\n",
+  "tools": [
+    {
+      "name": "semantic_search",
+      "description": "Find cards by mechanical description — nearest matches, not an exhaustive list.\n\n    The embedding model maps your description into the same vector space as\n    oracle text. Describe what the card DOES in literal terms, not community\n    slang:\n\n        ✓ \"sacrifice a creature to drain opponents\"    ✗ \"Aristocrats\"\n        ✓ \"equip and aura synergy, combat damage\"      ✗ \"Voltron\"\n        ✓ \"whenever a land enters the battlefield\"     ✗ \"Landfall\"\n        ✓ \"exile target creature, destroy target artifact\"\n\n    Results are the nearest matches to your description, NOT every card that\n    matches. Do not use semantic_search to answer \"how many\", \"list all\", or\n    any enumerable question. For type, mana value, color, set, or exact oracle\n    text criteria use search_cards, which scans the whole database.\n\n    For category words, set card_type too: mana rocks → card_type=\"Artifact\";\n    equipment → card_type=\"Equipment\"; lands → card_type=\"Land\". The embedding\n    model does not infer card types from \"rock\" or \"equipment package\".\n\n    color_identity: e.g. \"GW\", \"Blue/Red\", \"UBR\". Empty = any color.\n    color_identity_rule: \"within\" (default) = the card's identity is a subset of\n                    the requested colors; \"at_least\" = the card contains all\n                    requested colors (search_cards' default); \"exact\" = the\n                    identities are identical. \"within\" includes colorless cards\n                    (legal in any deck); when they are returned, a note says so\n                    and colored matches are ordered first. Use \"at_least\" to\n                    require the requested colors.\n    card_type: substring match against the type line, e.g.\n               \"Legendary Creature\", \"Instant\", \"Artifact\". Empty = any type.\n               ``type_line`` is accepted as an alias for card_type.\n    mana_value_min/max: MV range filter (inclusive); numeric strings are\n               accepted (e.g. \"3\").\n    limit: max results (default 8).\n    set_code: restrict to one set code, e.g. \"FIC\". Empty = any set.\n    legal_only: default true excludes cards that are not legal in ``format``\n                and not available on paper (Vanguard, Mystery Booster playtest,\n                un-sets, Arena/MTGO-only). Set false to include them.\n    format: format legality key used by legal_only, e.g. \"commander\",\n            \"modern\". Default \"commander\".\n    min_score: drop results with a similarity score below this value\n               (default 0.0).\n    compact: default true returns {\"count\", \"results\", \"note\"} rows with name,\n             manaValue, type, colorIdentity, text, setCode, setName, number,\n             score. compact=false returns the legacy list shape.\n    fields: optional subset of compact columns to return, e.g.\n            [\"name\",\"text\",\"setName\"].\n    ",
+      "inputSchema": {
+        "properties": {
+          "query": {
+            "title": "Query",
+            "type": "string"
+          },
+          "color_identity": {
+            "default": "",
+            "title": "Color Identity",
+            "type": "string"
+          },
+          "card_type": {
+            "default": "",
+            "title": "Card Type",
+            "type": "string"
+          },
+          "mana_value_max": {
+            "default": 99,
+            "title": "Mana Value Max",
+            "type": "number"
+          },
+          "mana_value_min": {
+            "default": 0,
+            "title": "Mana Value Min",
+            "type": "number"
+          },
+          "limit": {
+            "default": 8,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "set_code": {
+            "default": "",
+            "title": "Set Code",
+            "type": "string"
+          },
+          "compact": {
+            "default": true,
+            "title": "Compact",
+            "type": "boolean"
+          },
+          "fields": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Fields"
+          },
+          "color_identity_rule": {
+            "default": "within",
+            "title": "Color Identity Rule",
+            "type": "string"
+          },
+          "legal_only": {
+            "default": true,
+            "title": "Legal Only",
+            "type": "boolean"
+          },
+          "format": {
+            "default": "commander",
+            "title": "Format",
+            "type": "string"
+          },
+          "min_score": {
+            "default": 0.0,
+            "title": "Min Score",
+            "type": "number"
+          },
+          "type_line": {
+            "default": "",
+            "title": "Type Line",
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "title": "semantic_searchArguments",
+        "type": "object"
+      },
+      "outputSchema": {
+        "properties": {
+          "result": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Result"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "semantic_searchOutput",
+        "type": "object"
+      }
+    },
+    {
+      "name": "search_cards",
+      "description": "Structured card search across the full local card database.\n\n    This is the exhaustive search tool: it scans the whole card database and\n    exposes the same filters as the web search page — colors, mana value,\n    rarity, format legality, Game Changer status, EDHREC rank, salt, set, and\n    sorting. Use it for attribute queries (\"cheap blue interaction\",\n    \"commander-legal artifacts with MV <= 2\") and for exact oracle-text\n    matching via ``oracle`` (\"whenever you draw a card\").\n\n    PRECEDENCE: explicit filters (type_line, mana value, color, set, role,\n    rarity, format, name, oracle) are authoritative. ``query`` is a soft\n    relevance hint: it can narrow results, but if it would reduce a non-empty\n    structured result set to zero, the structured results are returned ranked\n    by similarity to the query with ``queryIgnored=true``. ``oracle`` is the\n    explicit exact-substring filter and is allowed to return zero.\n\n    Parameters:\n        query: soft relevance text; never zeroes out an otherwise valid\n               structured result set.\n        name: card-name substring.\n        oracle: exact oracle-text substring (alias: oracle_text). This filter\n                can return zero and is not softened.\n        type_line: type-line substring (alias: card_type).\n        color_identity: subset colors, e.g. \"WU\", \"UBR\".\n        color_identity_rule: within (default; card identity is a subset of the\n                             requested colors), at_least (card contains all\n                             requested colors), or exact.\n        mana_value_min / mana_value_max: inclusive range (aliases: mv_min /\n                             mv_max). Numeric strings are accepted.\n        role: role-classifier filter, e.g. \"Ramp\", \"Card Draw\", \"Targeted\n              Removal\", \"Board Wipe\", \"Tutor\", \"Protection\", \"Recursion\",\n              \"Win Condition\". Enables enumerable strategy queries; this scan\n              is slower than the SQL-only filters.\n        rarity: comma-separated rarities, e.g. \"rare,mythic\".\n        format: format legality key, e.g. \"commander\", \"modern\".\n        game_changer: restrict to Game Changer cards.\n        edhrec_max: maximum EDHREC rank (lower is more popular).\n        salt_max: maximum EDHREC salt score.\n        sort: name / mv / edhrec / salt / newest / rarity.\n        limit: max results (1-50; default 30).\n        set_code: restrict to one set code, e.g. \"FIC\". Empty = any set.\n        compact: default true returns {\"count\", \"results\"} rows with name,\n                 manaValue, type, colorIdentity, text, setCode, setName,\n                 number. compact=false returns the legacy list shape.\n        fields: optional subset of compact columns to return.\n\n    Compact rows include oracle text (``text``); legacy rows do not. Use\n    ``get_card`` for rulings and legalities.\n    ",
+      "inputSchema": {
+        "properties": {
+          "query": {
+            "default": "",
+            "title": "Query",
+            "type": "string"
+          },
+          "name": {
+            "default": "",
+            "title": "Name",
+            "type": "string"
+          },
+          "oracle": {
+            "default": "",
+            "title": "Oracle",
+            "type": "string"
+          },
+          "type_line": {
+            "default": "",
+            "title": "Type Line",
+            "type": "string"
+          },
+          "color_identity": {
+            "default": "",
+            "title": "Color Identity",
+            "type": "string"
+          },
+          "color_identity_rule": {
+            "default": "within",
+            "title": "Color Identity Rule",
+            "type": "string"
+          },
+          "mana_value_min": {
+            "default": 0,
+            "title": "Mana Value Min",
+            "type": "number"
+          },
+          "mana_value_max": {
+            "default": 99,
+            "title": "Mana Value Max",
+            "type": "number"
+          },
+          "rarity": {
+            "default": "",
+            "title": "Rarity",
+            "type": "string"
+          },
+          "format": {
+            "default": "",
+            "title": "Format",
+            "type": "string"
+          },
+          "game_changer": {
+            "default": false,
+            "title": "Game Changer",
+            "type": "boolean"
+          },
+          "edhrec_max": {
+            "default": 0,
+            "title": "Edhrec Max",
+            "type": "integer"
+          },
+          "salt_max": {
+            "default": 0,
+            "title": "Salt Max",
+            "type": "number"
+          },
+          "sort": {
+            "default": "edhrec",
+            "title": "Sort",
+            "type": "string"
+          },
+          "limit": {
+            "default": 30,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "set_code": {
+            "default": "",
+            "title": "Set Code",
+            "type": "string"
+          },
+          "compact": {
+            "default": true,
+            "title": "Compact",
+            "type": "boolean"
+          },
+          "fields": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Fields"
+          },
+          "card_type": {
+            "default": "",
+            "title": "Card Type",
+            "type": "string"
+          },
+          "oracle_text": {
+            "default": "",
+            "title": "Oracle Text",
+            "type": "string"
+          },
+          "mv_min": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Mv Min"
+          },
+          "mv_max": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Mv Max"
+          },
+          "role": {
+            "default": "",
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "title": "search_cardsArguments",
+        "type": "object"
+      },
+      "outputSchema": {
+        "properties": {
+          "result": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Result"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "search_cardsOutput",
+        "type": "object"
+      }
+    },
+    {
+      "name": "find_commanders",
+      "description": "Find commanders whose text supports a named strategy.\n\n    Composition rather than a single filter: the strategy is resolved through\n    ``mtg/strategy_patterns.json`` (keys + synonyms) into oracle-text\n    fragments, then each fragment is searched with ``search_cards`` restricted\n    to Legendary Creatures and the requested color identity. Results are merged,\n    deduplicated, and ranked by the number of distinct fragments matched, then\n    EDHREC rank.\n\n    This returns commanders whose oracle text references the strategy's\n    mechanics — it is deterministic and explainable, not a curated tier list.\n    If the strategy is unknown, it falls back to semantic_search restricted to\n    Legendary Creatures and sets ``strategyUnmatched=true``.\n\n    strategy: free text, e.g. \"voltron\", \"aristocrats\", \"spell slinger\".\n    color_identity: e.g. \"UBG\"; default within (identity is a subset).\n    color_identity_rule: within (default), at_least, or exact.\n    limit: maximum commanders returned (default 8).\n    legal_only: require Commander legality (default true).\n    compact: default true; rows carry name, colorIdentity, manaValue, type,\n             matchedOn and oracle text.\n    ",
+      "inputSchema": {
+        "properties": {
+          "strategy": {
+            "title": "Strategy",
+            "type": "string"
+          },
+          "color_identity": {
+            "default": "",
+            "title": "Color Identity",
+            "type": "string"
+          },
+          "color_identity_rule": {
+            "default": "within",
+            "title": "Color Identity Rule",
+            "type": "string"
+          },
+          "limit": {
+            "default": 8,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "legal_only": {
+            "default": true,
+            "title": "Legal Only",
+            "type": "boolean"
+          },
+          "compact": {
+            "default": true,
+            "title": "Compact",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "strategy"
+        ],
+        "title": "find_commandersArguments",
+        "type": "object"
+      },
+      "outputSchema": null
+    },
+    {
+      "name": "find_cards_by_effect",
+      "description": "Find cards whose text supports a named effect.\n\n    Composition rather than one exact phrase: the effect is resolved through\n    ``mtg/effect_patterns.json`` (keys + synonyms) into oracle fragments, plus\n    short content phrases derived from the input wording. Each fragment is run\n    through ``search_cards`` with the supplied filters. Results are merged,\n    deduplicated, and ranked by the number of distinct fragments matched, then\n    EDHREC rank.\n\n    This avoids treating one failed substring search as \"no such card exists\".\n    It returns cards whose oracle text references the effect's mechanics — a\n    deterministic, explainable match, not a curated ranking. If no family or\n    derived fragment is available, it falls back to semantic_search and sets\n    ``effectUnmatched=true``.\n\n    effect: free text, e.g. \"reduces the cost of artifact spells\".\n    color_identity: e.g. \"BW\"; default within (identity is a subset).\n    color_identity_rule: within (default), at_least, or exact.\n    type_line: optional type-line substring, e.g. \"Legendary Creature\".\n    mana_value_max: inclusive maximum mana value (default 99).\n    limit: maximum cards returned (default 8).\n    legal_only: require Commander legality (default true).\n    compact: default true; rows carry name, colorIdentity, manaValue, type,\n             matchedOn and oracle text.\n    ",
+      "inputSchema": {
+        "properties": {
+          "effect": {
+            "title": "Effect",
+            "type": "string"
+          },
+          "color_identity": {
+            "default": "",
+            "title": "Color Identity",
+            "type": "string"
+          },
+          "color_identity_rule": {
+            "default": "within",
+            "title": "Color Identity Rule",
+            "type": "string"
+          },
+          "type_line": {
+            "default": "",
+            "title": "Type Line",
+            "type": "string"
+          },
+          "mana_value_max": {
+            "default": 99,
+            "title": "Mana Value Max",
+            "type": "number"
+          },
+          "limit": {
+            "default": 8,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "legal_only": {
+            "default": true,
+            "title": "Legal Only",
+            "type": "boolean"
+          },
+          "compact": {
+            "default": true,
+            "title": "Compact",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "effect"
+        ],
+        "title": "find_cards_by_effectArguments",
+        "type": "object"
+      },
+      "outputSchema": null
+    },
+    {
+      "name": "search_rules",
+      "description": "Search the local Comprehensive Rules with FTS5/BM25.\n\n    query: natural-language rules question or keywords.\n    limit: max rules returned (1-20; default 8).\n    source: \"\" (all), \"cr\" (general Comprehensive Rules), or \"commander\"\n            (CR section 903 plus the Commander format/bracket material).\n    number_prefix: optional rule number prefix, e.g. \"509\" or \"903.5\".\n\n    Results are ranked by BM25 and include number, section, text, source,\n    score. Rules text is local; it is not published by this tool.\n    ",
+      "inputSchema": {
+        "properties": {
+          "query": {
+            "title": "Query",
+            "type": "string"
+          },
+          "limit": {
+            "default": 8,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "source": {
+            "default": "",
+            "title": "Source",
+            "type": "string"
+          },
+          "number_prefix": {
+            "default": "",
+            "title": "Number Prefix",
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "title": "search_rulesArguments",
+        "type": "object"
+      },
+      "outputSchema": null
+    },
+    {
+      "name": "get_rule",
+      "description": "Fetch one exact rule and its direct subrules by number.\n\n    number: exact rule number, e.g. \"903.5a\", \"509.1\", \"704.5j\".\n    ",
+      "inputSchema": {
+        "properties": {
+          "number": {
+            "title": "Number",
+            "type": "string"
+          }
+        },
+        "required": [
+          "number"
+        ],
+        "title": "get_ruleArguments",
+        "type": "object"
+      },
+      "outputSchema": null
+    },
+    {
+      "name": "rules_version",
+      "description": "Return the installed rules/glossary version and counts.",
+      "inputSchema": {
+        "properties": {},
+        "title": "rules_versionArguments",
+        "type": "object"
+      },
+      "outputSchema": null
+    },
+    {
+      "name": "search_glossary",
+      "description": "Search the local official keyword glossary with FTS5/BM25.\n\n    query: keyword or term, e.g. \"deathtouch\", \"suspend\", \"legend rule\".\n    limit: max entries returned (1-20; default 8).\n    ",
+      "inputSchema": {
+        "properties": {
+          "query": {
+            "title": "Query",
+            "type": "string"
+          },
+          "limit": {
+            "default": 8,
+            "title": "Limit",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "title": "search_glossaryArguments",
+        "type": "object"
+      },
+      "outputSchema": null
+    },
+    {
+      "name": "get_term",
+      "description": "Fetch one exact glossary entry by term.",
+      "inputSchema": {
+        "properties": {
+          "term": {
+            "title": "Term",
+            "type": "string"
+          }
+        },
+        "required": [
+          "term"
+        ],
+        "title": "get_termArguments",
+        "type": "object"
+      },
+      "outputSchema": null
+    },
+    {
+      "name": "get_card",
+      "description": "Get full card details by exact English name.\n\n    Returns name, manaCost, manaValue, type, oracle text (text field),\n    colors, colorIdentity, power/toughness, loyalty, keywords, rarity,\n    set info, scryfallId, and Oracle rulings.\n    ",
+      "inputSchema": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "get_cardArguments",
+        "type": "object"
+      },
+      "outputSchema": null
+    },
+    {
+      "name": "list_decks",
+      "description": "List saved decks with a one-line summary each, optionally filtered.\n\n    Returns the deck name, commander name, and card counts (main board + each\n    named section). No card text. Use this to see what decks exist, then call\n    get_deck(name) for a deck's full card list.\n\n    name: optional case-insensitive substring to filter decks by. Empty\n          (default) returns all decks.\n    ",
+      "inputSchema": {
+        "properties": {
+          "name": {
+            "default": "",
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "title": "list_decksArguments",
+        "type": "object"
+      },
+      "outputSchema": {
+        "properties": {
+          "result": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Result",
+            "type": "array"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "list_decksOutput",
+        "type": "object"
+      }
+    },
+    {
+      "name": "get_deck",
+      "description": "Get a saved deck by exact deck name.\n\n    Compact (default) returns a small text table: one line per main-deck card\n    with quantity, name, type line, mana value, color identity and set code,\n    plus a set-code → set-name legend. Type lines come from the canonical card\n    record (deck files store card types only, not subtypes), so a stale\n    per-deck printing cannot hide \"Equipment\" or another subtype. Collector\n    number is available through ``fields``. Oracle text is omitted unless\n    include_oracle=true; maybeboard/sideboard cards are omitted unless\n    include_sections=true (their counts are always reported).\n\n    Set compact=false for the legacy JSON shape (full card objects with text,\n    setCode and number for the main board and every section).\n\n    name: exact deck name as shown by list_decks (e.g. \"Cloud, Ex-Soldier\").\n    compact: default true. false = legacy full JSON.\n    include_oracle: append oracle text to compact lines (default false).\n    fields: optional compact columns in order, e.g.\n            [\"name\",\"quantity\",\"manaValue\",\"setCode\",\"text\"]. Accepted aliases:\n            qty/quantity, type/type_line, mv/manaValue, ci/colorIdentity,\n            set/setCode, set_name/setName, num/number, text/oracle.\n    include_sections: list maybeboard/sideboard cards too (default false).\n    ",
+      "inputSchema": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "compact": {
+            "default": true,
+            "title": "Compact",
+            "type": "boolean"
+          },
+          "include_oracle": {
+            "default": false,
+            "title": "Include Oracle",
+            "type": "boolean"
+          },
+          "fields": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Fields"
+          },
+          "include_sections": {
+            "default": false,
+            "title": "Include Sections",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "get_deckArguments",
+        "type": "object"
+      },
+      "outputSchema": {
+        "properties": {
+          "result": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Result"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "get_deckOutput",
+        "type": "object"
+      }
+    },
+    {
+      "name": "review_deck",
+      "description": "Run a deterministic Deck Doctor audit on a saved deck.\n\n    Compact (default) returns the audit summary only: counts, legality, curve\n    histogram, role counts, role gaps, bracket/salt, health and warnings.\n    ``roleGaps`` maps role → \"actual/target\" (deficit = target - actual);\n    ``surplus`` maps role → extra count. Per-card detail (``cardRoles`` and each\n    role's card list) is omitted.\n\n    With include_candidates=true, compact output adds candidate *names* grouped\n    by role gap plus cut names. With compact=false the full legacy audit is\n    returned, including cardRoles and full candidate objects.\n\n    This tool never calls an LLM and never modifies the deck.\n\n    name: exact saved deck name as shown by list_decks.\n    include_candidates: include embedding-retrieved adds and cut candidates.\n    compact: default true (summary only); false = legacy full audit.\n    ",
+      "inputSchema": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "include_candidates": {
+            "default": false,
+            "title": "Include Candidates",
+            "type": "boolean"
+          },
+          "compact": {
+            "default": true,
+            "title": "Compact",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "review_deckArguments",
+        "type": "object"
+      },
+      "outputSchema": null
+    },
+    {
+      "name": "deck_cards",
+      "description": "Query one saved deck with compact rows, scoped to the main board by default.\n\n    Use this instead of get_deck when the question is about a subset of the\n    deck, e.g. \"how many Equipment do I have?\" or \"which 2-drops are ramp?\".\n    Rows are compact: name, quantity, type, manaValue, colorIdentity, setCode,\n    setName, number, roles, and (for Equipment) equip costs. Oracle text is\n    included unless include_oracle=false.\n\n    SCOPE: the response always includes ``scope`` (which boards were counted)\n    and, when other boards have matches, a ``sections`` map of match counts.\n    Default scope is the main board only; set include_sections=true to get a\n    ``main`` object plus one ``sections`` object per board with matches, each\n    with its own count and card rows. ``limit`` applies per board.\n\n    EQUIP COSTS: Equipment rows carry ``equip_cost`` (raw parsed value: an\n    integer, a symbol string such as \"3W\", or a non-mana clause) and\n    ``equip_cost_value`` (normalized total mana value). Colored pips count 1\n    each, so \"3W\" -> 4 and \"{2}{U}{U}\" -> 4; \"0\" -> 0; a dash, a non-mana cost\n    or no equip line -> null. Use ``equip_cost_value`` for averages.\n\n    STATS: every response includes a ``stats`` object computed over the rows\n    returned, with the same scope: ``count``, ``totalManaValue``,\n    ``averageManaValue`` and ``roundedManaValue`` (nearest whole, half up).\n    ``averageEquipCost``/``roundedEquipCost`` are included only when every row\n    has a numeric ``equip_cost_value`` (i.e. an Equipment query with no missing\n    costs). Report these numbers directly; do not re-sum the rows.\n\n    name: exact saved deck name as shown by list_decks.\n    type_line: case-insensitive substring of the full type line, e.g.\n               \"Equipment\", \"Creature\", \"Land\". Type lines are resolved from\n               the canonical card record, so a deck that references a printing\n               dropped by deduplication still finds its subtypes. Empty = any.\n    role: role filter, e.g. \"Ramp\", \"Card Draw\", \"Targeted Removal\", \"Lands\",\n          \"Win Condition\". Common aliases (draw, removal, wipe) work too.\n    mana_value_min / mana_value_max: inclusive mana value range.\n    include_oracle: include oracle text in each row (default true).\n    limit: maximum rows per board (default 60).\n    include_sections: also return rows for maybeboard/sideboard boards\n                      (default false; counts are always reported).\n    ",
+      "inputSchema": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "type_line": {
+            "default": "",
+            "title": "Type Line",
+            "type": "string"
+          },
+          "role": {
+            "default": "",
+            "title": "Role",
+            "type": "string"
+          },
+          "mana_value_min": {
+            "default": 0,
+            "title": "Mana Value Min",
+            "type": "number"
+          },
+          "mana_value_max": {
+            "default": 99,
+            "title": "Mana Value Max",
+            "type": "number"
+          },
+          "include_oracle": {
+            "default": true,
+            "title": "Include Oracle",
+            "type": "boolean"
+          },
+          "limit": {
+            "default": 60,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "include_sections": {
+            "default": false,
+            "title": "Include Sections",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "deck_cardsArguments",
+        "type": "object"
+      },
+      "outputSchema": {
+        "properties": {
+          "result": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Result"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "deck_cardsOutput",
+        "type": "object"
+      }
+    }
+  ]
+}

@@ -125,3 +125,17 @@ def test_sections_are_counted_separately():
     result = validate_deck(d)
     assert result["counts"]["sections"] == {"Maybeboard": 2}
     assert result["counts"]["total"] == 100
+
+
+# --------------------------------------------------------------------------- #
+# QA deep-dive regression (R-7)
+# --------------------------------------------------------------------------- #
+
+def test_not_legal_main_deck_card_is_an_error():
+    cards = [main_card(f"Card {i}") for i in range(98)]
+    cards.append(main_card(
+        "Un Card", legalities={"commander": "Not Legal"}
+    ))
+    result = validate_deck(deck(cards=cards))
+    assert result["legal"] is False
+    assert any(error["code"] == "card_not_legal" for error in result["errors"])

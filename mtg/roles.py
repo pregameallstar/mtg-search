@@ -161,11 +161,13 @@ def _classify(card: Mapping[str, Any]) -> list[dict[str, str]]:
         elif _has(r"untap target land", clean):
             _add(evidence, "Ramp", "untaps a land for extra mana", "medium")
 
-    # Card draw. Avoid draw-hate and draw-step wording.
-    draw_hate = _has(
-        r"can'?t draw|draw step|draw more than|opponents? draws?|an opponent draws",
-        clean,
-    )
+    # Card draw. Avoid draw-hate and draw-step wording. "Whenever an opponent
+    # draws" is only hate when the card does not also draw for you (Smothering
+    # Tithe vs. a symmetric "you may draw" engine).
+    opponent_draw = _has(r"opponents? draws?|an opponent draws", clean)
+    if opponent_draw and _has(r"\byou (?:may )?draws?\b", clean):
+        opponent_draw = False
+    draw_hate = _has(r"can'?t draw|draw step|draw more than", clean) or opponent_draw
     if not draw_hate and _has(
         r"\bdraws?\b.*\bcard|\bdraws? (?:a|an|one|two|three|four|five|six|seven|x|\d+) cards?|"
         r"each player draws|you may draw",
@@ -196,7 +198,13 @@ def _classify(card: Mapping[str, Any]) -> list[dict[str, str]]:
     ):
         _add(evidence, "Board Wipe", "answers multiple permanents")
 
-    if _has(r"counter target (?:spell|ability|activated or triggered ability)", clean):
+    # Counterspells. Real cards put qualifiers between "target" and "spell"
+    # (Negate: noncreature spell; Essence Scatter: creature spell), so match a
+    # short qualifier instead of requiring the literal word immediately.
+    if _has(
+        r"\bcounter target [^.\n]{0,80}?\b(?:spell|ability)\b",
+        clean,
+    ):
         _add(evidence, "Counterspell", "counters a spell or ability")
 
     # Tutors: a non-land search. Land-only search is Ramp above.
@@ -245,7 +253,12 @@ def _classify(card: Mapping[str, Any]) -> list[dict[str, str]]:
     if _has(r"extra turn|additional turn", clean):
         _add(evidence, "Extra Turns", "takes an extra turn")
 
-    if _has(r"destroy all lands|each player sacrifices a land|lands don'?t untap", clean):
+    if _has(
+        r"destroy all (?:nonbasic )?lands|"
+        r"each player sacrifices (?:a|an|one|two|three|four|five|x|\d+) "
+        r"(?:nonbasic )?lands?|lands don'?t untap",
+        clean,
+    ):
         _add(evidence, "Mass Land Denial", "denies opponents' lands", "medium")
 
     name = str(card.get("name") or "")

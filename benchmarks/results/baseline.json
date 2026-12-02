@@ -1,0 +1,820 @@
+{
+  "label": "baseline",
+  "limit": 8,
+  "split": "all",
+  "category": "all",
+  "overall": {
+    "queries": 28,
+    "recall_at_8": 0.0489,
+    "mrr": 0.0967
+  },
+  "by_split": {
+    "dev": {
+      "queries": 14,
+      "recall_at_8": 0.0799,
+      "mrr": 0.1488
+    },
+    "heldout": {
+      "queries": 14,
+      "recall_at_8": 0.0179,
+      "mrr": 0.0446
+    }
+  },
+  "by_category": {
+    "mechanical": {
+      "queries": 14,
+      "recall_at_8": 0.031,
+      "mrr": 0.0506
+    },
+    "concept": {
+      "queries": 14,
+      "recall_at_8": 0.0668,
+      "mrr": 0.1429
+    }
+  },
+  "queries": [
+    {
+      "id": "m01",
+      "category": "mechanical",
+      "split": "dev",
+      "query": "green one-mana mana dorks",
+      "expected": [
+        "Llanowar Elves",
+        "Elvish Mystic",
+        "Fyndhorn Elves",
+        "Arbor Elf",
+        "Birds of Paradise",
+        "Boreal Druid"
+      ],
+      "retrieved": [
+        "Viridian Acolyte",
+        "Orochi Leafcaller",
+        "Birds of Paradise // Birds of Paradise",
+        "Birds of Paradise",
+        "Harvest Mage",
+        "Ixalli's Lorekeeper",
+        "Loam Dryad",
+        "Citanul Stalwart"
+      ],
+      "hits": [
+        "Birds of Paradise"
+      ],
+      "recall": 0.1667,
+      "rr": 0.3333
+    },
+    {
+      "id": "m02",
+      "category": "mechanical",
+      "split": "dev",
+      "query": "blue counterspells costing two or less",
+      "expected": [
+        "Counterspell",
+        "Mana Drain",
+        "Arcane Denial",
+        "Negate",
+        "Delay",
+        "Remand"
+      ],
+      "retrieved": [
+        "Spell Syphon",
+        "Gainsay",
+        "Abjure",
+        "Wild Unraveling",
+        "Disrupting Shoal",
+        "Neutralizing Blast",
+        "Scent of Brine",
+        "Thassa's Rebuff"
+      ],
+      "hits": [],
+      "recall": 0.0,
+      "rr": 0.0
+    },
+    {
+      "id": "m03",
+      "category": "mechanical",
+      "split": "dev",
+      "query": "white board wipes",
+      "expected": [
+        "Wrath of God",
+        "Day of Judgment",
+        "Austere Command",
+        "Farewell",
+        "Cleansing Nova",
+        "Rout",
+        "Martial Coup"
+      ],
+      "retrieved": [
+        "Glare of Heresy",
+        "Soulscour",
+        "Valorous Charge",
+        "Martial Coup",
+        "Mass Calcify",
+        "Ravnica at War",
+        "Captain's Call",
+        "Recruitment Drive"
+      ],
+      "hits": [
+        "Martial Coup"
+      ],
+      "recall": 0.1429,
+      "rr": 0.25
+    },
+    {
+      "id": "m04",
+      "category": "mechanical",
+      "split": "dev",
+      "query": "black tutors",
+      "expected": [
+        "Demonic Tutor",
+        "Vampiric Tutor",
+        "Imperial Seal",
+        "Diabolic Intent",
+        "Grim Tutor",
+        "Profane Tutor",
+        "Scheming Symmetry"
+      ],
+      "retrieved": [
+        "Darkest Hour",
+        "Urborg Shambler",
+        "Stronghold Taskmaster",
+        "Mogis's Marauder",
+        "Grimoire of the Dead",
+        "The Darkness Crystal",
+        "Shadow Alley Denizen",
+        "Jet Medallion"
+      ],
+      "hits": [],
+      "recall": 0.0,
+      "rr": 0.0
+    },
+    {
+      "id": "m05",
+      "category": "mechanical",
+      "split": "dev",
+      "query": "artifacts that tap for mana",
+      "expected": [
+        "Sol Ring",
+        "Arcane Signet",
+        "Fellwar Stone",
+        "Mind Stone",
+        "Thought Vessel",
+        "Talisman of Dominance",
+        "Dimir Signet",
+        "Manalith"
+      ],
+      "retrieved": [
+        "Manascape Refractor",
+        "Star Compass",
+        "Corrupted Grafstone",
+        "Inspiring Statuary",
+        "Wizard's Rockets",
+        "Coldsteel Heart",
+        "Altar of the Lost",
+        "Power Depot"
+      ],
+      "hits": [],
+      "recall": 0.0,
+      "rr": 0.0
+    },
+    {
+      "id": "m06",
+      "category": "mechanical",
+      "split": "dev",
+      "query": "green land ramp spells",
+      "expected": [
+        "Cultivate",
+        "Kodama's Reach",
+        "Rampant Growth",
+        "Farseek",
+        "Nature's Lore",
+        "Three Visits",
+        "Skyshroud Claim",
+        "Explosive Vegetation"
+      ],
+      "retrieved": [
+        "Hunting Wilds",
+        "Nature's Cloak",
+        "Saproling Migration",
+        "Rhonas's Last Stand",
+        "Flare of Cultivation",
+        "Spore Burst",
+        "Explore",
+        "Emergent Sequence"
+      ],
+      "hits": [],
+      "recall": 0.0,
+      "rr": 0.0
+    },
+    {
+      "id": "m07",
+      "category": "mechanical",
+      "split": "dev",
+      "query": "blue card draw instants",
+      "expected": [
+        "Brainstorm",
+        "Opt",
+        "Consider",
+        "Frantic Search",
+        "Thirst for Knowledge",
+        "Fact or Fiction",
+        "Dig Through Time",
+        "Impulse"
+      ],
+      "retrieved": [
+        "Reach Through Mists",
+        "Cerulean Wisps",
+        "Weave Fate",
+        "Quick Study",
+        "March of Swirling Mist",
+        "Scent of Brine",
+        "Plagiarize",
+        "Startling Development"
+      ],
+      "hits": [],
+      "recall": 0.0,
+      "rr": 0.0
+    },
+    {
+      "id": "m08",
+      "category": "mechanical",
+      "split": "heldout",
+      "query": "red instant damage spells",
+      "expected": [
+        "Lightning Bolt",
+        "Shock",
+        "Lightning Strike",
+        "Skred",
+        "Fireblast",
+        "Burst Lightning",
+        "Galvanic Blast",
+        "Incinerate"
+      ],
+      "retrieved": [
+        "The Last Agni Kai",
+        "Molten Influence",
+        "Sudden Shock",
+        "Incite",
+        "Dwarven Song",
+        "Crowd's Favor",
+        "Crimson Wisps",
+        "Redcap Melee"
+      ],
+      "hits": [],
+      "recall": 0.0,
+      "rr": 0.0
+    },
+    {
+      "id": "m09",
+      "category": "mechanical",
+      "split": "heldout",
+      "query": "colorless artifact mana rocks at two mana",
+      "expected": [
+        "Arcane Signet",
+        "Fellwar Stone",
+        "Mind Stone",
+        "Thought Vessel",
+        "Prismatic Lens",
+        "Coldsteel Heart",
+        "Guardian Idol",
+        "Star Compass"
+      ],
+      "retrieved": [
+        "Energy Refractor",
+        "Guild Globe",
+        "Prophetic Prism",
+        "Implements of Sacrifice",
+        "Mystic Skull // Mystic Monstrosity",
+        "Lotus Petal",
+        "Pentad Prism",
+        "Coldsteel Heart"
+      ],
+      "hits": [
+        "Coldsteel Heart"
+      ],
+      "recall": 0.125,
+      "rr": 0.125
+    },
+    {
+      "id": "m10",
+      "category": "mechanical",
+      "split": "heldout",
+      "query": "white protection spells",
+      "expected": [
+        "Teferi's Protection",
+        "Flawless Maneuver",
+        "Clever Concealment",
+        "Akroma's Will",
+        "Unbreakable Formation",
+        "Make a Stand",
+        "Rootborn Defenses"
+      ],
+      "retrieved": [
+        "Eight-and-a-Half-Tails",
+        "Alabaster Leech",
+        "Pearl Medallion",
+        "Reverent Mantra",
+        "Kami of the Painted Road",
+        "Guardian of the Guildpact",
+        "Eldritch Immunity",
+        "The Wind Crystal"
+      ],
+      "hits": [],
+      "recall": 0.0,
+      "rr": 0.0
+    },
+    {
+      "id": "m11",
+      "category": "mechanical",
+      "split": "heldout",
+      "query": "green deathtouch creatures",
+      "expected": [
+        "Deadly Recluse",
+        "Ambush Viper",
+        "Thornweald Archer",
+        "Acidic Slime",
+        "Ohran Frostfang",
+        "Sedge Scorpion"
+      ],
+      "retrieved": [
+        "Somberwald Beastmaster",
+        "Oakhame Adversary",
+        "Hornet Nest",
+        "Hornet Queen",
+        "Ankle Biter",
+        "Moss Viper",
+        "Fang of Shigeki",
+        "Kraul Stinger"
+      ],
+      "hits": [],
+      "recall": 0.0,
+      "rr": 0.0
+    },
+    {
+      "id": "m12",
+      "category": "mechanical",
+      "split": "heldout",
+      "query": "black sacrifice outlets",
+      "expected": [
+        "Viscera Seer",
+        "Carrion Feeder",
+        "Bloodthrone Vampire",
+        "Yahenni, Undying Partisan",
+        "Priest of Forgotten Gods"
+      ],
+      "retrieved": [
+        "Soldevi Adnate",
+        "Delraich",
+        "Martyr of Bones",
+        "Necrosavant",
+        "Reign of the Pit",
+        "Malevolent Awakening",
+        "Phyrexian Altar",
+        "Reprocess"
+      ],
+      "hits": [],
+      "recall": 0.0,
+      "rr": 0.0
+    },
+    {
+      "id": "m13",
+      "category": "mechanical",
+      "split": "heldout",
+      "query": "blue artifact tutors",
+      "expected": [
+        "Fabricate",
+        "Whir of Invention",
+        "Reshape",
+        "Tezzeret the Seeker",
+        "Trophy Mage",
+        "Tribute Mage",
+        "Trinket Mage",
+        "Artificer's Intuition"
+      ],
+      "retrieved": [
+        "Grand Architect",
+        "Shrine of Piercing Vision",
+        "Unctus, Grand Metatect",
+        "Gemstone Array",
+        "Astral Cornucopia",
+        "Energy Refractor",
+        "Prized Statue",
+        "Guild Globe"
+      ],
+      "hits": [],
+      "recall": 0.0,
+      "rr": 0.0
+    },
+    {
+      "id": "m14",
+      "category": "mechanical",
+      "split": "heldout",
+      "query": "red extra turn spells",
+      "expected": [
+        "Final Fortune",
+        "Last Chance",
+        "Warrior's Oath"
+      ],
+      "retrieved": [
+        "Ruby Medallion",
+        "Ruby Leech",
+        "Fire Servant",
+        "Fury of the Horde",
+        "Sulfuric Vapors",
+        "Goblin Battle Jester",
+        "Intimidator Initiate",
+        "Rodeo Pyromancers"
+      ],
+      "hits": [],
+      "recall": 0.0,
+      "rr": 0.0
+    },
+    {
+      "id": "c01",
+      "category": "concept",
+      "split": "dev",
+      "query": "cards that punish drawing extra cards",
+      "expected": [
+        "Nekusar, the Mindrazer",
+        "Sheoldred, the Apocalypse",
+        "Orcish Bowmasters",
+        "Underworld Dreams",
+        "Fate Unraveler",
+        "Psychosis Crawler"
+      ],
+      "retrieved": [
+        "Counsel of the Soratami",
+        "Divination",
+        "Quick Study",
+        "Touch of Brilliance",
+        "Weave Fate",
+        "Reach Through Mists",
+        "Jace's Ingenuity",
+        "Brilliant Plan"
+      ],
+      "hits": [],
+      "recall": 0.0,
+      "rr": 0.0
+    },
+    {
+      "id": "c02",
+      "category": "concept",
+      "split": "dev",
+      "query": "cheap artifact ramp that sacrifices for value",
+      "expected": [
+        "Chromatic Star",
+        "Ichor Wellspring",
+        "Terrarion",
+        "Mishra's Bauble",
+        "Urza's Bauble",
+        "Mind Stone"
+      ],
+      "retrieved": [
+        "Slobad, Goblin Tinkerer",
+        "Sokenzan Smelter",
+        "Oni-Cult Anvil",
+        "Tezzeret the Seeker",
+        "Forethought Amulet",
+        "Artificer Class",
+        "Kataki, War's Wage",
+        "Forge Armor"
+      ],
+      "hits": [],
+      "recall": 0.0,
+      "rr": 0.0
+    },
+    {
+      "id": "c03",
+      "category": "concept",
+      "split": "dev",
+      "query": "effects that double token production",
+      "expected": [
+        "Doubling Season",
+        "Parallel Lives",
+        "Anointed Procession",
+        "Primal Vigor",
+        "Mondrak, Glory Dominus",
+        "Adrix and Nev, Twincasters"
+      ],
+      "retrieved": [
+        "Anointed Procession",
+        "Anointed Procession // Anointed Procession",
+        "Parallel Lives",
+        "Primal Vigor",
+        "Neyali, Suns' Vanguard",
+        "Doubling Season",
+        "Elspeth, Storm Slayer",
+        "Nadier's Nightblade"
+      ],
+      "hits": [
+        "Anointed Procession",
+        "Parallel Lives",
+        "Primal Vigor",
+        "Doubling Season"
+      ],
+      "recall": 0.6667,
+      "rr": 1.0
+    },
+    {
+      "id": "c04",
+      "category": "concept",
+      "split": "dev",
+      "query": "repeatable sacrifice outlets",
+      "expected": [
+        "Ashnod's Altar",
+        "Phyrexian Altar",
+        "Altar of Dementia",
+        "Goblin Bombardment",
+        "Viscera Seer",
+        "Carrion Feeder"
+      ],
+      "retrieved": [
+        "Reprocess",
+        "Greater Good",
+        "Innocent Blood",
+        "Braids, Arisen Nightmare",
+        "Circle of Despair",
+        "Last-Ditch Effort",
+        "Dina, Essence Brewer",
+        "Rite of Ruin"
+      ],
+      "hits": [],
+      "recall": 0.0,
+      "rr": 0.0
+    },
+    {
+      "id": "c05",
+      "category": "concept",
+      "split": "dev",
+      "query": "cards that give your team hexproof",
+      "expected": [
+        "Privileged Position",
+        "Asceticism",
+        "Shalai, Voice of Plenty",
+        "Saryth, the Viper's Fang"
+      ],
+      "retrieved": [
+        "Leyline of Sanctity",
+        "Living Conundrum",
+        "Sylvan Caryatid",
+        "Garruk's Harbinger",
+        "Palladia-Mors, the Ruiner",
+        "Striped Riverwinder",
+        "Hedron Alignment",
+        "Dragonlord Ojutai // Dragonlord Ojutai"
+      ],
+      "hits": [],
+      "recall": 0.0,
+      "rr": 0.0
+    },
+    {
+      "id": "c06",
+      "category": "concept",
+      "split": "dev",
+      "query": "extra combat phases",
+      "expected": [
+        "Aggravated Assault",
+        "Relentless Assault",
+        "Seize the Day",
+        "World at War",
+        "Fury of the Horde",
+        "Karlach, Fury of Avernus",
+        "Port Razer"
+      ],
+      "retrieved": [
+        "Full Throttle",
+        "Relentless Assault",
+        "Last Night Together",
+        "Empty City Ruse",
+        "Time and Tide",
+        "Unnatural Growth",
+        "False Peace",
+        "Moment of Silence"
+      ],
+      "hits": [
+        "Relentless Assault"
+      ],
+      "recall": 0.1429,
+      "rr": 0.5
+    },
+    {
+      "id": "c07",
+      "category": "concept",
+      "split": "dev",
+      "query": "cards that copy spells",
+      "expected": [
+        "Fork",
+        "Reverberate",
+        "Twincast",
+        "Narset's Reversal",
+        "Expansion // Explosion",
+        "Doublecast"
+      ],
+      "retrieved": [
+        "See Double",
+        "Nivix Guildmage",
+        "Gandalf, Westward Voyager",
+        "Quandrix Apprentice",
+        "Archmage Emeritus",
+        "Leyline of Resonance",
+        "League Guildmage",
+        "Display of Power"
+      ],
+      "hits": [],
+      "recall": 0.0,
+      "rr": 0.0
+    },
+    {
+      "id": "c08",
+      "category": "concept",
+      "split": "heldout",
+      "query": "aristocrats payoffs",
+      "expected": [
+        "Blood Artist",
+        "Zulaport Cutthroat",
+        "Cruel Celebrant",
+        "Bastion of Remembrance",
+        "Mayhem Devil",
+        "Pitiless Plunderer"
+      ],
+      "retrieved": [
+        "Nakaya Shade",
+        "Greed",
+        "Tavern Swindler",
+        "Gallowbraid",
+        "Mind's Eye",
+        "Carrion Howler",
+        "Balduvian Fallen",
+        "Molting Harpy"
+      ],
+      "hits": [],
+      "recall": 0.0,
+      "rr": 0.0
+    },
+    {
+      "id": "c09",
+      "category": "concept",
+      "split": "heldout",
+      "query": "stax pieces that tax spells",
+      "expected": [
+        "Thalia, Guardian of Thraben",
+        "Grand Arbiter Augustin IV",
+        "Lodestone Golem",
+        "Sphere of Resistance",
+        "Trinisphere",
+        "Thorn of Amethyst",
+        "Defense Grid"
+      ],
+      "retrieved": [
+        "Strax, Sontaran Nurse",
+        "Mishra's Self-Replicator",
+        "Cavern-Hoard Dragon",
+        "Jhoira's Familiar",
+        "Kíli the Resourceful",
+        "Thunderscape Familiar",
+        "Revel of the Fallen God",
+        "Urgent Necropsy"
+      ],
+      "hits": [],
+      "recall": 0.0,
+      "rr": 0.0
+    },
+    {
+      "id": "c10",
+      "category": "concept",
+      "split": "heldout",
+      "query": "cards that turn lands into creatures",
+      "expected": [
+        "Nature's Revolt",
+        "Living Plane",
+        "Kamahl, Fist of Krosa",
+        "Rude Awakening",
+        "Awakening of Vitu-Ghazi",
+        "Natural Affinity"
+      ],
+      "retrieved": [
+        "Evolution Charm",
+        "Balustrade Spy",
+        "Sky-Eel School",
+        "Owl Familiar",
+        "Quicksilver Fisher",
+        "Icewind Elemental",
+        "Messenger Falcons",
+        "Skyscanner"
+      ],
+      "hits": [],
+      "recall": 0.0,
+      "rr": 0.0
+    },
+    {
+      "id": "c11",
+      "category": "concept",
+      "split": "heldout",
+      "query": "cheap blue interaction that bounces",
+      "expected": [
+        "Pongify",
+        "Rapid Hybridization",
+        "Chain of Vapor",
+        "Cyclonic Rift",
+        "Into the Roil",
+        "Unsummon",
+        "Echoing Truth"
+      ],
+      "retrieved": [
+        "Sabertooth Nishoba",
+        "Windreaper Falcon",
+        "Voice of Reason",
+        "Karoo Meerkat",
+        "Nacatl Outlander",
+        "Yavimaya Barbarian",
+        "Guma",
+        "Phantasmal Form"
+      ],
+      "hits": [],
+      "recall": 0.0,
+      "rr": 0.0
+    },
+    {
+      "id": "c12",
+      "category": "concept",
+      "split": "heldout",
+      "query": "commander damage enablers",
+      "expected": [
+        "Rogue's Passage",
+        "Whispersilk Cloak",
+        "Trailblazer's Boots",
+        "Key to the City",
+        "Champion's Helm"
+      ],
+      "retrieved": [
+        "Judgment of Alexander",
+        "Kediss, Emberclaw Familiar",
+        "Popular Entertainer",
+        "Noble Heritage",
+        "Keleth, Sunmane Familiar",
+        "Root Snare",
+        "Darkness",
+        "Holy Day"
+      ],
+      "hits": [],
+      "recall": 0.0,
+      "rr": 0.0
+    },
+    {
+      "id": "c13",
+      "category": "concept",
+      "split": "heldout",
+      "query": "effects that create token copies of creatures",
+      "expected": [
+        "Helm of the Host",
+        "Mimic Vat",
+        "Feldon of the Third Path",
+        "Kiki-Jiki, Mirror Breaker",
+        "Splinter Twin"
+      ],
+      "retrieved": [
+        "Tempt with Reflections",
+        "Wake the Reflections",
+        "Saheeli's Artistry",
+        "Clone Legion",
+        "Trostani's Judgment",
+        "Relm's Sketching",
+        "Tawnos, the Toymaker",
+        "Watchful Radstag"
+      ],
+      "hits": [],
+      "recall": 0.0,
+      "rr": 0.0
+    },
+    {
+      "id": "c14",
+      "category": "concept",
+      "split": "heldout",
+      "query": "cards that reduce spell costs",
+      "expected": [
+        "Urza's Incubator",
+        "Helm of Awakening",
+        "Sapphire Medallion",
+        "Jet Medallion",
+        "Pearl Medallion",
+        "Ruby Medallion",
+        "Emerald Medallion",
+        "Cloud Key"
+      ],
+      "retrieved": [
+        "Mardu Outrider",
+        "Helm of Awakening",
+        "Coveted Prize",
+        "Fervent Mastery",
+        "Sphere of Resistance",
+        "Counterlash",
+        "Hearth Elemental // Stoke Genius",
+        "Wild Guess"
+      ],
+      "hits": [
+        "Helm of Awakening"
+      ],
+      "recall": 0.125,
+      "rr": 0.5
+    }
+  ]
+}

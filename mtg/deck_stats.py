@@ -11,6 +11,7 @@ import json
 from typing import Any, Mapping
 
 from mtg.bracket import estimate_bracket
+from mtg.bracket_rules import BRACKET_RULES
 from mtg.deck_brief import (
     brief_fingerprint,
     declared_win_plan_credit,
@@ -21,6 +22,9 @@ from mtg.deck_rules import validate_deck
 from mtg.roles import ROLES_VERSION, classify_roles
 
 AUDIT_SCHEMA_VERSION = 1
+# Bump when the health formula (weights, component definitions) changes so
+# saved reviews are invalidated instead of silently presenting stale scores.
+HEALTH_VERSION = 1
 
 DEFAULT_ROLE_TARGETS = {
     "Lands": 37,
@@ -103,7 +107,7 @@ def _health(
     role_targets: Mapping[str, int] | None = None,
     declared_win_plan: bool = False,
 ) -> dict[str, Any]:
-    targets = role_targets or DEFAULT_ROLE_TARGETS
+    targets = DEFAULT_ROLE_TARGETS if role_targets is None else role_targets
     coverage_values = []
     for role, target in targets.items():
         if target <= 0:
@@ -126,9 +130,20 @@ def _health(
         + role_counts.get("Board Wipe", 0)
         + role_counts.get("Counterspell", 0)
     )
-    interaction_score = round(_clamp(interaction / 14) * HEALTH_WEIGHTS["interaction"])
+    # Derive the interaction/draw denominators from the (possibly brief-capped)
+    # role targets so a deck honouring "max 2 removal" can still reach full
+    # credit instead of being measured against the uncapped default.
+    interaction_target = sum(
+        max(0, int(targets.get(role, 0) or 0))
+        for role in ("Targeted Removal", "Board Wipe", "Counterspell")
+    ) or 14
+    interaction_score = round(_clamp(interaction / interaction_target) * HEALTH_WEIGHTS["interaction"])
     draw = role_counts.get("Card Draw", 0) + role_counts.get("Card Selection", 0)
-    draw_score = round(_clamp(draw / 12) * HEALTH_WEIGHTS["draw"])
+    draw_target = sum(
+        max(0, int(targets.get(role, 0) or 0))
+        for role in ("Card Draw", "Card Selection")
+    ) or 12
+    draw_score = round(_clamp(draw / draw_target) * HEALTH_WEIGHTS["draw"])
     wincons = role_counts.get("Win Condition", 0)
     if declared_win_plan:
         # The classifier only understands literal "win the game" text. When
@@ -228,6 +243,9 @@ def deck_fingerprint(deck: Mapping[str, Any], options: Mapping[str, Any] | None 
             "schema": AUDIT_SCHEMA_VERSION,
             "roles": ROLES_VERSION,
             "targets": DEFAULT_ROLE_TARGETS,
+            "health": HEALTH_VERSION,
+            "healthWeights": HEALTH_WEIGHTS,
+            "bracketRules": BRACKET_RULES,
         },
         "options": dict(options or {}),
     }
@@ -354,6 +372,12 @@ def analyze_deck(
         target_bracket=target_bracket,
         combo_count=combo_count,
     )
+    # A declared non-alt win plan suppresses the Win Condition gap; it must also
+    # be removed from the health denominator, not just the visible gap list.
+    health_targets = {
+        role: target for role, target in target_map.items()
+        if role not in suppressed
+    }
     health = _health(
         role_counts,
         land_count=land_count,
@@ -361,7 +385,7 @@ def analyze_deck(
         avg_mv=average_mv,
         legal=legality["legal"],
         error_count=len(legality["errors"]),
-        role_targets=target_map,
+        role_targets=health_targets,
         declared_win_plan=declared_credit,
     )
 

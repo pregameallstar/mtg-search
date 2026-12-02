@@ -12,7 +12,7 @@ to your task, then drill into specific files.
 - **Stack:** Python/Flask, Jinja2 templates, vanilla JS + CSS (no framework, no build step)
 - **Storage:** SQLite (`AllPrintings.sqlite` from MTGJSON), JSON files on disk
 - **Deployment:** Docker Compose (Flask + SearXNG + MCP SSE + MCPO in one container)
-- **Frontend:** One CDN dependency — `mana-font@1.21.0` for mana symbols
+- **Frontend:** One CDN dependency — `mana-font@1.18.0` for mana symbols
 
 ---
 
@@ -29,7 +29,8 @@ to your task, then drill into specific files.
 | **Compare Decks** | `/compare-decks` | `mtg/blueprints/deck_versions.py`, `mtg/deck_versions.py` | `templates/compare_decks.html` | inline in `compare_decks.html` | style.css §Compare Decks |
 | **Card Templates** | `/card-templates` | `mtg/blueprints/templates_bp.py` (87 lines) | `templates/card_templates.html` (1,048 lines) | inline in `card_templates.html` | style.css §templates |
 | **Configuration** | `/config` | `mtg/blueprints/config.py` (247 lines) | `templates/config.html` (590 lines) | inline in `config.html` | style.css §config |
-| **MCP Server** | (standalone process) | `mtg/mcp_server.py` (404 lines) | — | — | — |
+| **MCP Server** | (standalone process) | `mtg/mcp_server.py` (~3,000 lines) | — | — | — |
+| **MTG Chat** | `/chat` | `mtg/blueprints/chat.py`, `mtg/chat_store.py` | `templates/chat.html` | `static/chat.js` | `chat.css` |
 
 **Every page extends `templates/base.html`** (155 lines), which provides:
 - The sidebar nav (hidden when `?embed=1`)
@@ -449,8 +450,8 @@ These are not tied to a single tool but used by several.
 | `mtg/eval_helpers.py` | 237 | `eval_similar_embed/legacy`, `get_commander_filter_sets()`, `is_placeholder_name()`, `auto_save_deepdives()` | Commander Eval routes |
 | `mtg/ingest.py` | 240 | `process_upload()` — validate, dedup, replace DB | Config page |
 | `mtg/dedup.py` | 171 | `dedup_db()`, `dedup_in_place()` | Config page (ingest) |
-| `mtg/mcp_server.py` | 404 | FastMCP server: `semantic_search`, `keyword_search`, `search_cards`, `get_card`, `review_deck` | Standalone process (managed by `mcp_control.py`) |
-| `mtg/mcp_control.py` | 61 | `restart_mcp()`, `port_alive()` | Config page, docker-entrypoint |
+| `mtg/mcp_server.py` | ~3,000 | FastMCP server: card/deck search + rules/glossary tools | Standalone process (managed by `mcp_control.py`) |
+| `mtg/mcp_control.py` | ~130 | `restart_mcp()`, `port_alive()`, supervised PID-file helpers | Config page, docker-entrypoint |
 | `app.py` | 116 | Flask app factory: secret key, security headers, Jinja globals, blueprint registration | All web routes |
 
 ---
@@ -526,7 +527,7 @@ docker-compose.yml
 | `FLASK_DEBUG` | (empty) | Debug mode |
 | `MCP_SSE_PORT` | `8765` | MCP server |
 | `MCPO_PORT` | `8000` | MCPO proxy |
-| `MTG_DATABASE` | `AllPrintings.sqlite` | MCP server only |
+| `MTG_DATABASE` | `AllPrintings.sqlite` | Flask + MCP server |
 
 ---
 

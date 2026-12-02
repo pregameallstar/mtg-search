@@ -1,0 +1,230 @@
+{
+  "version": 1,
+  "notes": "Curated Commander retrieval benchmark. Expected sets are canonical answers, not exhaustive database matches. Mechanical queries pass the same structural filters a user/agent would; concept queries are free text. 'dev' queries may be used to tune retrieval; 'heldout' queries must not be used to choose jargon/documents.",
+  "queries": [
+    {
+      "id": "m01",
+      "category": "mechanical",
+      "split": "dev",
+      "query": "green one-mana mana dorks",
+      "filters": {"color_identity": "G", "card_type": "Creature", "mana_value_max": 1},
+      "expected": ["Llanowar Elves", "Elvish Mystic", "Fyndhorn Elves", "Arbor Elf", "Birds of Paradise", "Boreal Druid"]
+    },
+    {
+      "id": "m02",
+      "category": "mechanical",
+      "split": "dev",
+      "query": "blue counterspells costing two or less",
+      "filters": {"color_identity": "U", "card_type": "Instant", "mana_value_max": 2},
+      "expected": ["Counterspell", "Mana Drain", "Arcane Denial", "Negate", "Delay", "Remand"]
+    },
+    {
+      "id": "m03",
+      "category": "mechanical",
+      "split": "dev",
+      "query": "white board wipes",
+      "filters": {"color_identity": "W", "card_type": "Sorcery"},
+      "expected": ["Wrath of God", "Day of Judgment", "Austere Command", "Farewell", "Cleansing Nova", "Rout", "Martial Coup"]
+    },
+    {
+      "id": "m04",
+      "category": "mechanical",
+      "split": "dev",
+      "query": "black tutors",
+      "filters": {"color_identity": "B"},
+      "expected": ["Demonic Tutor", "Vampiric Tutor", "Imperial Seal", "Diabolic Intent", "Grim Tutor", "Profane Tutor", "Scheming Symmetry"]
+    },
+    {
+      "id": "m05",
+      "category": "mechanical",
+      "split": "dev",
+      "query": "artifacts that tap for mana",
+      "filters": {"card_type": "Artifact", "mana_value_max": 3},
+      "expected": ["Sol Ring", "Arcane Signet", "Fellwar Stone", "Mind Stone", "Thought Vessel", "Talisman of Dominance", "Dimir Signet", "Manalith"]
+    },
+    {
+      "id": "m06",
+      "category": "mechanical",
+      "split": "dev",
+      "query": "green land ramp spells",
+      "filters": {"color_identity": "G", "card_type": "Sorcery", "mana_value_max": 4},
+      "expected": ["Cultivate", "Kodama's Reach", "Rampant Growth", "Farseek", "Nature's Lore", "Three Visits", "Skyshroud Claim", "Explosive Vegetation"]
+    },
+    {
+      "id": "m07",
+      "category": "mechanical",
+      "split": "dev",
+      "query": "blue card draw instants",
+      "filters": {"color_identity": "U", "card_type": "Instant", "mana_value_max": 8},
+      "expected": ["Brainstorm", "Opt", "Consider", "Frantic Search", "Thirst for Knowledge", "Fact or Fiction", "Dig Through Time", "Impulse"]
+    },
+    {
+      "id": "m08",
+      "category": "mechanical",
+      "split": "heldout",
+      "query": "red instant damage spells",
+      "filters": {"color_identity": "R", "card_type": "Instant"},
+      "expected": ["Lightning Bolt", "Shock", "Lightning Strike", "Skred", "Fireblast", "Burst Lightning", "Galvanic Blast", "Incinerate"]
+    },
+    {
+      "id": "m09",
+      "category": "mechanical",
+      "split": "heldout",
+      "query": "colorless artifact mana rocks at two mana",
+      "filters": {"color_identity": "C", "card_type": "Artifact", "mana_value_max": 2},
+      "expected": ["Arcane Signet", "Fellwar Stone", "Mind Stone", "Thought Vessel", "Prismatic Lens", "Coldsteel Heart", "Guardian Idol", "Star Compass"]
+    },
+    {
+      "id": "m10",
+      "category": "mechanical",
+      "split": "heldout",
+      "query": "white protection spells",
+      "filters": {"color_identity": "W"},
+      "expected": ["Teferi's Protection", "Flawless Maneuver", "Clever Concealment", "Akroma's Will", "Unbreakable Formation", "Make a Stand", "Rootborn Defenses"]
+    },
+    {
+      "id": "m11",
+      "category": "mechanical",
+      "split": "heldout",
+      "query": "green deathtouch creatures",
+      "filters": {"color_identity": "G", "card_type": "Creature"},
+      "expected": ["Deadly Recluse", "Ambush Viper", "Thornweald Archer", "Acidic Slime", "Ohran Frostfang", "Sedge Scorpion"]
+    },
+    {
+      "id": "m12",
+      "category": "mechanical",
+      "split": "heldout",
+      "query": "black sacrifice outlets",
+      "filters": {"color_identity": "B"},
+      "expected": ["Viscera Seer", "Carrion Feeder", "Bloodthrone Vampire", "Yahenni, Undying Partisan", "Priest of Forgotten Gods"]
+    },
+    {
+      "id": "m13",
+      "category": "mechanical",
+      "split": "heldout",
+      "query": "blue artifact tutors",
+      "filters": {"color_identity": "U"},
+      "expected": ["Fabricate", "Whir of Invention", "Reshape", "Tezzeret the Seeker", "Trophy Mage", "Tribute Mage", "Trinket Mage", "Artificer's Intuition"]
+    },
+    {
+      "id": "m14",
+      "category": "mechanical",
+      "split": "heldout",
+      "query": "red extra turn spells",
+      "filters": {"color_identity": "R"},
+      "expected": ["Final Fortune", "Last Chance", "Warrior's Oath"]
+    },
+    {
+      "id": "c01",
+      "category": "concept",
+      "split": "dev",
+      "query": "cards that punish drawing extra cards",
+      "filters": {},
+      "expected": ["Nekusar, the Mindrazer", "Sheoldred, the Apocalypse", "Orcish Bowmasters", "Underworld Dreams", "Fate Unraveler", "Psychosis Crawler"]
+    },
+    {
+      "id": "c02",
+      "category": "concept",
+      "split": "dev",
+      "query": "cheap artifact ramp that sacrifices for value",
+      "filters": {},
+      "expected": ["Chromatic Star", "Ichor Wellspring", "Terrarion", "Mishra's Bauble", "Urza's Bauble", "Mind Stone"]
+    },
+    {
+      "id": "c03",
+      "category": "concept",
+      "split": "dev",
+      "query": "effects that double token production",
+      "filters": {},
+      "expected": ["Doubling Season", "Parallel Lives", "Anointed Procession", "Primal Vigor", "Mondrak, Glory Dominus", "Adrix and Nev, Twincasters"]
+    },
+    {
+      "id": "c04",
+      "category": "concept",
+      "split": "dev",
+      "query": "repeatable sacrifice outlets",
+      "filters": {},
+      "expected": ["Ashnod's Altar", "Phyrexian Altar", "Altar of Dementia", "Goblin Bombardment", "Viscera Seer", "Carrion Feeder"]
+    },
+    {
+      "id": "c05",
+      "category": "concept",
+      "split": "dev",
+      "query": "cards that give your team hexproof",
+      "filters": {},
+      "expected": ["Privileged Position", "Asceticism", "Shalai, Voice of Plenty", "Saryth, the Viper's Fang"]
+    },
+    {
+      "id": "c06",
+      "category": "concept",
+      "split": "dev",
+      "query": "extra combat phases",
+      "filters": {},
+      "expected": ["Aggravated Assault", "Relentless Assault", "Seize the Day", "World at War", "Fury of the Horde", "Karlach, Fury of Avernus", "Port Razer"]
+    },
+    {
+      "id": "c07",
+      "category": "concept",
+      "split": "dev",
+      "query": "cards that copy spells",
+      "filters": {},
+      "expected": ["Fork", "Reverberate", "Twincast", "Narset's Reversal", "Expansion // Explosion", "Doublecast"]
+    },
+    {
+      "id": "c08",
+      "category": "concept",
+      "split": "heldout",
+      "query": "aristocrats payoffs",
+      "filters": {},
+      "expected": ["Blood Artist", "Zulaport Cutthroat", "Cruel Celebrant", "Bastion of Remembrance", "Mayhem Devil", "Pitiless Plunderer"]
+    },
+    {
+      "id": "c09",
+      "category": "concept",
+      "split": "heldout",
+      "query": "stax pieces that tax spells",
+      "filters": {},
+      "expected": ["Thalia, Guardian of Thraben", "Grand Arbiter Augustin IV", "Lodestone Golem", "Sphere of Resistance", "Trinisphere", "Thorn of Amethyst", "Defense Grid"]
+    },
+    {
+      "id": "c10",
+      "category": "concept",
+      "split": "heldout",
+      "query": "cards that turn lands into creatures",
+      "filters": {},
+      "expected": ["Nature's Revolt", "Living Plane", "Kamahl, Fist of Krosa", "Rude Awakening", "Awakening of Vitu-Ghazi", "Natural Affinity"]
+    },
+    {
+      "id": "c11",
+      "category": "concept",
+      "split": "heldout",
+      "query": "cheap blue interaction that bounces",
+      "filters": {},
+      "expected": ["Pongify", "Rapid Hybridization", "Chain of Vapor", "Cyclonic Rift", "Into the Roil", "Unsummon", "Echoing Truth"]
+    },
+    {
+      "id": "c12",
+      "category": "concept",
+      "split": "heldout",
+      "query": "commander damage enablers",
+      "filters": {},
+      "expected": ["Rogue's Passage", "Whispersilk Cloak", "Trailblazer's Boots", "Key to the City", "Champion's Helm"]
+    },
+    {
+      "id": "c13",
+      "category": "concept",
+      "split": "heldout",
+      "query": "effects that create token copies of creatures",
+      "filters": {},
+      "expected": ["Helm of the Host", "Mimic Vat", "Feldon of the Third Path", "Kiki-Jiki, Mirror Breaker", "Splinter Twin"]
+    },
+    {
+      "id": "c14",
+      "category": "concept",
+      "split": "heldout",
+      "query": "cards that reduce spell costs",
+      "filters": {},
+      "expected": ["Urza's Incubator", "Helm of Awakening", "Sapphire Medallion", "Jet Medallion", "Pearl Medallion", "Ruby Medallion", "Emerald Medallion", "Cloud Key"]
+    }
+  ]
+}

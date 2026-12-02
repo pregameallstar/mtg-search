@@ -114,3 +114,56 @@ def test_empty_card_is_safe():
     result = classify_roles({})
     assert result["roles"] == []
     assert result["primary"] == "Core"
+
+
+# --------------------------------------------------------------------------- #
+# QA deep-dive regressions (R-2, R-5, R-6)
+# --------------------------------------------------------------------------- #
+
+@pytest.mark.parametrize("name,text", [
+    ("Negate", "Counter target noncreature spell."),
+    ("Essence Scatter", "Counter target creature spell."),
+    ("Dovin's Veto", "Counter target noncreature spell. This spell can't be countered."),
+    ("Counterspell", "Counter target spell."),
+])
+def test_common_counterspells_are_classified(name, text):
+    result = classify_roles(card(name, text, "Instant", "Instant"))
+    assert "Counterspell" in result["roles"]
+    assert result["primary"] == "Removal"
+
+
+def test_counter_creature_shrink_is_not_a_counterspell():
+    result = classify_roles(card(
+        "Shrink", "Counter target creature gets -2/-0 until end of turn.",
+        "Instant", "Instant",
+    ))
+    assert "Counterspell" not in result["roles"]
+
+
+def test_opponent_draw_engine_that_also_draws_for_you_is_card_draw():
+    result = classify_roles(card(
+        "Symmetric Draw",
+        "Whenever an opponent draws a card, you may draw a card.",
+        "Enchantment", "Enchantment",
+    ))
+    assert "Card Draw" in result["roles"]
+
+
+def test_smothering_tithe_stays_draw_hate():
+    result = classify_roles(card(
+        "Smothering Tithe",
+        "Whenever an opponent draws a card, that player may pay {2}. "
+        "If they don't, you create a Treasure token.",
+        "Enchantment", "Enchantment",
+    ))
+    assert "Card Draw" not in result["roles"]
+
+
+@pytest.mark.parametrize("text", [
+    "Destroy all nonbasic lands.",
+    "Each player sacrifices two lands.",
+    "Each player sacrifices a nonbasic land.",
+])
+def test_mass_land_denial_common_wordings(text):
+    result = classify_roles(card("MLD", text, "Sorcery", "Sorcery"))
+    assert "Mass Land Denial" in result["roles"]

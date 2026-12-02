@@ -48,7 +48,12 @@ QA*.md
 eval_reports/*.json
 
 # Server-side prompt overrides (keyed by browser id; not source)
-prompt_store/
+prompt_store/*
+!prompt_store/.gitkeep
+
+# Persistent MTG Chat sessions
+chat_data/*
+!chat_data/.gitkeep
 
 # Test reports (generated artifacts)
 test_reports/
@@ -64,3 +69,8 @@ images/
 searxng/*
 !searxng/settings.yml
 !searxng/limiter.toml
+
+# Local rules/glossary database (copyrighted rules text; never commit)
+rules.sqlite
+rules.sqlite.bak
+rules.sqlite-journal

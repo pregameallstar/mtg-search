@@ -817,7 +817,10 @@
             return postJson('/api/deck/add-card', {
                 deck: name,
                 setCode: payload.setCode,
-                number: payload.number
+                number: payload.number,
+                // Deck Doctor needs the full-deck 409 so it can prompt for
+                // the suggested cut instead of silently overflowing.
+                allowOverflow: false
             });
         }
         function succeeded(replaced) {

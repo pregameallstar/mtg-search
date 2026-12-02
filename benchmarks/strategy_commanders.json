@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "notes": "Strategy-commander benchmark. Expected sets are hand-picked commanders that the strategy's oracle-text mechanics should surface; they are not exhaustive and were not derived from find_commanders output.",
+  "queries": [
+    {
+      "id": "s01",
+      "strategy": "voltron",
+      "color_identity": "UBG",
+      "expected": ["Swordsman, Sharp Scoundrel", "Hakim, Loreweaver", "Grunn, the Lonely King", "Ivy, Gleeful Spellthief", "Kodama of the West Tree", "Nefarox, Overlord of Grixis"]
+    },
+    {
+      "id": "s02",
+      "strategy": "aristocrats",
+      "color_identity": "B",
+      "expected": ["Braids, Arisen Nightmare", "Yawgmoth, Thran Physician", "Massacre Girl", "Gollum, Patient Plotter", "Fain, the Broker", "Sidisi, Undead Vizier"]
+    },
+    {
+      "id": "s03",
+      "strategy": "spellslinger",
+      "color_identity": "UR",
+      "expected": ["Adeliz, the Cinder Wind", "Balmor, Battlemage Captain", "Mizzix of the Izmagnus", "Rielle, the Everwise", "Veyran, Voice of Duality", "Melek, Izzet Paragon"]
+    },
+    {
+      "id": "s04",
+      "strategy": "tokens",
+      "color_identity": "GW",
+      "expected": ["Rhys the Redeemed", "Trostani, Selesnya's Voice", "Emmara, Soul of the Accord", "Torens, Fist of the Angels", "Cadira, Caller of the Small", "Mondrak, Glory Dominus"]
+    },
+    {
+      "id": "s05",
+      "strategy": "counters",
+      "color_identity": "GU",
+      "expected": ["Vorel of the Hull Clade", "Zegana, Utopian Speaker", "Ezuri, Claw of Progress", "Roalesk, Apex Hybrid", "Tanazir Quandrix"]
+    },
+    {
+      "id": "s06",
+      "strategy": "lands",
+      "color_identity": "G",
+      "expected": ["Azusa, Lost but Seeking", "Titania, Protector of Argoth", "Multani, Yavimaya's Avatar", "Loot, Exuberant Explorer", "Ashaya, Soul of the Wild", "Greensleeves, Maro-Sorcerer"]
+    },
+    {
+      "id": "s07",
+      "strategy": "lifegain",
+      "color_identity": "W",
+      "expected": ["Heliod, Sun-Crowned", "Linden, the Steadfast Queen", "Daxos, Blessed by the Sun", "Aerith Gainsborough", "Lyra, Archangel of Dawn", "Qala, Ajani's Pridemate"]
+    },
+    {
+      "id": "s08",
+      "strategy": "reanimator",
+      "color_identity": "B",
+      "expected": ["Geth, Thane of Contracts", "Sheoldred, Whispering One", "Whisper, Blood Liturgist", "Isareth the Awakener", "Akuta, Born of Ash", "Liliana the Repentant"]
+    }
+  ]
+}

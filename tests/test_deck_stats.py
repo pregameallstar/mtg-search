@@ -130,3 +130,23 @@ def test_empty_deck_is_safe():
     assert audit["curve"]["averageMv"] is None
     assert audit["health"]["score"] >= 0
     assert audit["legality"]["legal"] is False
+
+
+# --------------------------------------------------------------------------- #
+# QA deep-dive regression (R-9): rule tuning invalidates saved reviews
+# --------------------------------------------------------------------------- #
+
+def test_fingerprint_changes_when_health_weights_change(monkeypatch):
+    import mtg.deck_stats as stats
+    d = deck([card("A")])
+    before = deck_fingerprint(d)
+    monkeypatch.setitem(stats.HEALTH_WEIGHTS, "roles", 1)
+    assert deck_fingerprint(d) != before
+
+
+def test_fingerprint_changes_when_bracket_rules_change(monkeypatch):
+    from mtg.bracket_rules import BRACKET_RULES
+    d = deck([card("A")])
+    before = deck_fingerprint(d)
+    monkeypatch.setitem(BRACKET_RULES[1], "max_tutors", 42)
+    assert deck_fingerprint(d) != before

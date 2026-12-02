@@ -9,7 +9,7 @@ import re
 import sqlite3
 from urllib.parse import quote
 
-from flask import g
+from flask import g, make_response
 from mtg.images import card_image_url, mana_symbols
 
 
@@ -32,6 +32,11 @@ def db_path(db_name="AllPrintings.sqlite"):
     return db_name
 
 
+def _ci_letters(raw) -> set[str]:
+    """Return the WUBRGC letters in ``raw``, normalized to uppercase."""
+    return {str(ch).upper() for ch in str(raw or "") if str(ch).upper() in "WUBRGC"}
+
+
 def color_identity_subset(card_ci, allowed):
     """Return True if every color in card_ci is also in allowed.
 
@@ -39,20 +44,22 @@ def color_identity_subset(card_ci, allowed):
     allowed: either a raw CI string or a pre-parsed set of color letters
              (the mcp_server path passes a set; app.py passes a string).
 
-    Colorless cards (empty CI) are legal everywhere.
+    Both sides are normalized to uppercase letters, so a lowercase set such as
+    ``{"r"}`` (``split_csv`` output) and a DB string such as ``"R"`` compare
+    correctly. Colorless cards (empty CI) are legal everywhere.
     """
-    if not card_ci or not card_ci.strip():
+    if not card_ci or not str(card_ci).strip():
         return True
-    # Normalize DB CI: strip spaces and commas so "W, U" → {"W", "U"}
-    card_colors = set(card_ci.replace(" ", "").replace(",", ""))
+    card_colors = _ci_letters(card_ci)
 
     if isinstance(allowed, set):
         # ponytail: mcp_server path — allowed is already parsed via _parse_ci
-        return card_colors <= allowed
-    # app.py path — allowed is a raw CI string from another card
-    if not allowed or not allowed.strip():
+        allowed_colors = {str(ch).upper() for ch in allowed if str(ch).strip()}
+    else:
+        # app.py path — allowed is a raw CI string from another card
+        allowed_colors = _ci_letters(allowed)
+    if not allowed_colors:
         return False
-    allowed_colors = set(allowed.replace(" ", "").replace(",", ""))
     return card_colors <= allowed_colors
 
 
@@ -217,10 +224,35 @@ def _db_ready():
     """Return True if the cards table exists with at least one row."""
     try:
         db = get_db()
-        row = db.execute("SELECT COUNT(*) FROM cards WHERE language='English' LIMIT 1").fetchone()
-        return row is not None and row[0] > 0
+        row = db.execute(
+            "SELECT 1 FROM cards WHERE language='English' LIMIT 1"
+        ).fetchone()
+        return row is not None
     except (sqlite3.OperationalError, sqlite3.DatabaseError):
         return False
+
+
+def db_unavailable_response(message="Card database not seeded."):
+    """Return a clean 503 for deep links that need the card database.
+
+    Landing pages render the ``db_unseeded`` banner; routes that would otherwise
+    raise ``no such table: cards`` (card detail, similar, autocomplete) use this
+    instead of a 500 so an unseeded install degrades gracefully.
+    """
+    html = (
+        "<!doctype html><html><head><meta charset='utf-8'>"
+        "<title>Card database not seeded</title></head>"
+        "<body style='font-family:system-ui,sans-serif;background:#15161a;"
+        "color:#e6e6e6;padding:2.5rem;line-height:1.6'>"
+        "<h1 style='margin-top:0'>Card database not seeded</h1>"
+        f"<p>{message} Upload an <code>AllPrintings.sqlite</code> from "
+        "<a style='color:#f39c12' href='https://mtgjson.com'>mtgjson.com</a> "
+        "via the <a style='color:#f39c12' href='/config'>Configuration</a> page.</p>"
+        "</body></html>"
+    )
+    response = make_response(html, 503)
+    response.headers["Content-Type"] = "text/html; charset=utf-8"
+    return response
 
 
 # --- Jinja helpers ---

@@ -94,3 +94,38 @@ def test_empty_deck_is_safe():
     result = estimate_bracket([])
     assert result["estimate"] in range(1, 6)
     assert result["signals"][0]["count"] == 0
+
+
+# --------------------------------------------------------------------------- #
+# QA deep-dive regressions (R-3, R-13)
+# --------------------------------------------------------------------------- #
+
+def test_high_curve_does_not_override_combo_escalation():
+    cards = [
+        card(f"Expensive {i}", manaValue=6.11) for i in range(5)
+    ]
+    result = estimate_bracket(cards, combo_count=3)
+    assert result["averageManaValue"] >= 4.0
+    assert result["estimate"] == 5
+    assert result["range"] == [4, 5]
+
+
+def test_high_curve_does_not_override_extra_turn_and_tutor_escalation():
+    cards = [
+        card(f"Expensive {i}", manaValue=6.11) for i in range(5)
+    ] + [
+        card("Time Warp", "Take an extra turn after this one.", "Sorcery", "Sorcery"),
+        card("Time Stretch", "Take two extra turns after this one.", "Sorcery", "Sorcery"),
+        card("Time Spiral", "Take an extra turn after this one.", "Sorcery", "Sorcery"),
+    ] + [
+        card(f"Tutor {i}", "Search your library for a card, put it into your hand.",
+             "Sorcery", "Sorcery")
+        for i in range(5)
+    ]
+    result = estimate_bracket(cards)
+    assert result["estimate"] >= 4
+
+
+def test_salt_score_is_clamped_to_100():
+    result = estimate_bracket([card("Very Salty", edhrecSaltiness=4.5)])
+    assert result["salt"]["score"] == 100

@@ -627,7 +627,7 @@ restarts it; kill Flask and confirm full cleanup.
   `requirements.txt` (the directory is gitignored but present locally).
   `pytest tests` passed 171 tests (now 189 after the regression tests).
 - `PROJECT_OVERVIEW.md:276` said the MCP server exposed three tools; the current code
-  exposes five (`semantic_search`, `keyword_search`, `get_card`, `list_decks`,
+  exposes five (`semantic_search`, `search_cards`, `get_card`, `list_decks`,
   `get_deck`).
 - `ARCHITECTURE.md:305` already labels `renderTagFilterBar`, `showTagUI`,
   `STORAGE_PREFIX`, and `activePopoverCard` as known dead/stale.

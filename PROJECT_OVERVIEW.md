@@ -33,7 +33,7 @@ A self-hosted Magic: The Gathering card search engine, deck builder, and Command
 - **Commander Finder** — browse commander-eligible cards by color identity, EDHREC popularity, partner/background status, or a strategy description (semantic when embeddings are available, text fallback otherwise).
 - **Deck versions & compare** — the Deck Builder History tab shows a change timeline, snapshots deck versions, restores snapshots, and diffs the current deck against a version. `/compare-decks` compares two saved decks: card additions/removals, quantity changes, commander, counts, health, bracket, and role deltas.
 - **Deck Doctor** — review a specific 100-card deck. A deterministic audit covers legality, curve, roles, health, and bracket/salt; embeddings retrieve real candidate cards grouped by role gap; an optional LLM writes a coaching report; every recommendation is validated against the deck and DB. A free-form deck brief captures the strategy and Rule 0 constraints, and is used for candidate retrieval, LLM context, and fingerprinting. Reports are saved in `deck_reviews/`, keyed by a deck fingerprint, and flagged stale when the deck changes. Reviews export as Markdown or HTML. An optional second LLM pass verifies the report.
-- **MCP server** — expose `semantic_search`, `keyword_search`, `search_cards`, `get_card`, `list_decks`, and `get_deck` tools to LLM agents (Claude Code, OpenWebUI, etc.) via SSE + MCPO proxy.
+- **MCP server** — expose `semantic_search`, `search_cards`, `find_commanders`, `find_cards_by_effect`, `get_card`, `list_decks`, `get_deck`, `review_deck`, `deck_cards`, and the rules/glossary tools (`search_rules`, `get_rule`, `rules_version`, `search_glossary`, `get_term`) to LLM agents (Claude Code, OpenWebUI, etc.) via SSE + MCPO proxy.
 - **Database ingest** — drag-and-drop upload of MTGJSON `AllPrintings.sqlite` (or `.tar.gz`/`.zip` archives). Deduplication, validation, and embedding rebuild run automatically.
 - **Lazy image cache** — first card view fetches from Scryfall and caches locally. Subsequent views serve from disk.
 
@@ -311,7 +311,7 @@ Each prompt has a "Reset to Default" button. Prompts are stored server-side in `
 
 ## MCP Server
 
-The MCP server exposes seven tools to LLM agents:
+The MCP server exposes fourteen tools to LLM agents:
 
 ### `semantic_search`
 Find cards by mechanical description using embedding vectors. Describes what the card **does**, not community slang:
@@ -321,15 +321,39 @@ Find cards by mechanical description using embedding vectors. Describes what the
 ✓ "whenever a land enters the battlefield"  ✗ "Landfall"
 ```
 
-Parameters: `query`, `color_identity` (e.g. `"GW"`), `mana_value_min`/`max`, `limit`
-
-### `keyword_search`
-Literal text search against name, type line, and oracle text. Fallback when semantic search misses.
-
-Parameters: `query`, `color_identity`, `card_type`, `mana_value_min`/`max`, `limit`
+Returns **nearest matches, not an exhaustive list**; use `search_cards` for
+enumerable criteria (type, mana value, color, set, exact oracle text).
+Defaults: `limit=8`, `legal_only=true` (Commander-legal paper only; opt out with
+`legal_only=false`), `color_identity_rule="within"` (card identity is a subset
+of the requested colors), `min_score=0.0`. Pass `card_type` for categories such
+as mana rocks (`card_type="Artifact"`) or equipment (`card_type="Equipment"`).
+Parameters: `query`, `color_identity`, `color_identity_rule`, `card_type`
+(alias `type_line`), `mana_value_min`/`max`, `set_code`, `legal_only`,
+`format`, `min_score`, `limit`, `compact`, `fields`.
 
 ### `search_cards`
-Structured search across the full database using the web search filters: text, color identity, mana value range, rarity, format legality, Game Changer, EDHREC rank, salt, and sorting. Returns compact card summaries; use `get_card` for oracle text and rulings.
+Structured search across the full database using the web search filters: text, color identity, mana value range, rarity, format legality, Game Changer, EDHREC rank, salt, and sorting. Returns compact card summaries; use `get_card` for oracle text and rulings. Aliases: `card_type` → `type_line`, `oracle_text` → `oracle`, `mv_min`/`mv_max` → `mana_value_min`/`max`. `oracle` is an exact substring; use a short fragment or `semantic_search` for natural-language concepts. A `role` filter (Ramp, Card Draw, Targeted Removal, Board Wipe, Tutor, Protection, Recursion, Win Condition) uses the same classifier as Deck Doctor for enumerable strategy queries.
+
+### `find_commanders`
+Find commanders whose oracle text supports a named strategy (voltron,
+aristocrats, spellslinger, tokens, counters, lands, lifegain, reanimator, and
+more). Composes one `search_cards` oracle-fragment search per mechanic, merges
+and ranks by distinct fragments matched then EDHREC rank, and reports
+`matchedOn` for each commander. Unknown strategies fall back to
+semantic_search restricted to Legendary Creatures with `strategyUnmatched=true`.
+
+### `find_cards_by_effect`
+Find cards whose text supports a named effect (artifact cost reduction,
+activated-ability cost reduction, reanimation, return-to-hand, haste, scry
+triggers, token-on-draw, cost reduction, asymmetric wipes). Composes effect
+families and derived content fragments, merges/ranks by fragments matched then
+EDHREC, and reports `matchedOn`. Unknown effects fall back to semantic_search
+with `effectUnmatched=true`.
+
+### Rules and glossary
+Local Comprehensive Rules and keyword glossary tools: `search_rules`,
+`get_rule`, `rules_version`, `search_glossary`, `get_term`. Built by
+`scripts/ingest_rules.py` and `scripts/ingest_glossary.py`; see `docs/RULES.md`.
 
 ### `get_card`
 Get full card details by exact English name — oracle text, rulings, legalities, stats.
@@ -407,7 +431,7 @@ mtg/                # Application package
 ├── eval_helpers.py  #  Eval similarity backends, deepdive persistence
 ├── images.py        #  Scryfall image fetching + mana symbol rendering
 ├── ingest.py        #  Database file upload + ingest pipeline
-├── mcp_server.py    #  MCP server — semantic_search, keyword_search, search_cards, get_card
+├── mcp_server.py    #  MCP server — semantic_search, search_cards, get_card, deck tools
 └── mcp_control.py   #  MCP process management (status, restart)
 
 templates/          # Jinja2 templates

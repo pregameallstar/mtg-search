@@ -70,9 +70,17 @@ _EXPOSE_JS = """    // ── test harness: expose pure logic (closure-aware) �
         classifyCard: classifyCard,
         getCardRoles: getCardRoles,
         getPrimaryCategory: getPrimaryCategory,
+        analysisPayload: analysisPayload,
+        isUnsafeSectionName: isUnsafeSectionName,
         searchResultCardHtml: searchResultCardHtml,
         Deck: Deck,
         getSectionKey: getSectionKey,
+        getManaValueGroup: getManaValueGroup,
+        compareManaValueGroups: compareManaValueGroups,
+        getColorGroup: getColorGroup,
+        compareColorGroups: compareColorGroups,
+        renderCardTagSummary: renderCardTagSummary,
+        renderCardRow: renderCardRow,
         sortCardsForDisplay: sortCardsForDisplay,
         shouldShowQuantityWarning: shouldShowQuantityWarning,
         isOffColorCard: isOffColorCard,
@@ -85,6 +93,7 @@ _EXPOSE_JS = """    // ── test harness: expose pure logic (closure-aware) �
         computeDeckCost: computeDeckCost,
         _extractScryfallId: _extractScryfallId,
         _extractScryfallIdFromTransfer: _extractScryfallIdFromTransfer,
+        _extractCardNameFromTransfer: _extractCardNameFromTransfer,
         deck: deck,
         priceCache: priceCache,
         globalPricingStore: globalPricingStore,
@@ -449,17 +458,60 @@ def test_deck_any_number_exemption(js):
     assert r == 2
 
 
-def test_deck_100_card_cap(js):
+def test_deck_100_card_cap_overflows_to_maybeboard(js):
     r = js.run("""(function () {
         var d = new __exposed.Deck();
         for (var i = 0; i < 100; i++) {
             d.addCard({ uuid: 'u' + i, name: 'Card' + i, types: 'Creature', quantity: 1 });
         }
         var res = d.addCard({ uuid: 'overflow', name: 'Overflow', types: 'Creature' });
-        return { total: d.getTotalCount(), res: res };
+        return {
+            total: d.getTotalCount(),
+            res: res,
+            maybeboard: d.sections['Maybeboard'] || []
+        };
     })()""")
     assert r["total"] == 100
-    assert r["res"]["error"] == "Deck is full (100 cards)."
+    assert r["res"]["ok"] is True
+    assert r["res"]["overflow"] is True
+    assert r["res"]["section"] == "Maybeboard"
+    assert r["res"]["createdSection"] is True
+    assert r["maybeboard"][0]["name"] == "Overflow"
+
+
+def test_deck_overflow_section_roundtrips(js):
+    r = js.run("""(function () {
+        var d = new __exposed.Deck();
+        d.createSection('Sideboard');
+        d.overflowSection = 'Sideboard';
+        var d2 = new __exposed.Deck();
+        d2.fromImport(d.toExport());
+        return { section: d2.overflowSection, hasSideboard: !!d2.sections['Sideboard'] };
+    })()""")
+    assert r["section"] == "Sideboard"
+    assert r["hasSideboard"] is True
+
+
+def test_deck_overflow_uses_selected_section(js):
+    r = js.run("""(function () {
+        var d = new __exposed.Deck();
+        d.createSection('Sideboard');
+        d.overflowSection = 'Sideboard';
+        for (var i = 0; i < 100; i++) {
+            d.addCard({ uuid: 'u' + i, name: 'Card' + i, types: 'Creature', quantity: 1 });
+        }
+        var res = d.addCard({ uuid: 'overflow', name: 'Overflow', types: 'Creature' });
+        return {
+            res: res,
+            sideboard: d.sections['Sideboard'] || [],
+            maybeboard: d.sections['Maybeboard'] || []
+        };
+    })()""")
+    assert r["res"]["overflow"] is True
+    assert r["res"]["section"] == "Sideboard"
+    assert r["res"]["createdSection"] is False
+    assert r["sideboard"][0]["name"] == "Overflow"
+    assert r["maybeboard"] == []
 
 
 def test_deck_addCardTo99_puts_commander_card_in_99(js):
@@ -801,6 +853,140 @@ def test_deck_note_survives_toExport_roundtrip(js):
     assert r == "A persistent note"
 
 
+def test_deck_setRemovalMark_main_and_section(js):
+    r = js.run("""(function () {
+        var d = new __exposed.Deck();
+        d.addWithQuantity(%s, 1);
+        d.createSection('Sideboard');
+        d.addToSection('Sideboard', %s);
+        var mainResult = d.setRemovalMark('u1', '', true);
+        var sectionResult = d.setRemovalMark('u2', 'Sideboard', true);
+        return {
+            mainOk: mainResult.ok,
+            sectionOk: sectionResult.ok,
+            mainMarked: d.cards[0].markedForRemoval,
+            sectionMarked: d.sections['Sideboard'][0].markedForRemoval
+        };
+    })()""" % (js_card(card(uuid="u1")), js_card(card(uuid="u2"))))
+    assert r["mainOk"] is True
+    assert r["sectionOk"] is True
+    assert r["mainMarked"] is True
+    assert r["sectionMarked"] is True
+
+
+def test_deck_clearRemovalMark_removes_flag(js):
+    r = js.run("""(function () {
+        var d = new __exposed.Deck();
+        d.addWithQuantity(%s, 1);
+        d.setRemovalMark('u1', '', true);
+        d.setRemovalMark('u1', '', false);
+        return {
+            marked: !!d.cards[0].markedForRemoval,
+            hasKey: Object.prototype.hasOwnProperty.call(d.cards[0], 'markedForRemoval')
+        };
+    })()""" % js_card(card(uuid="u1")))
+    assert r["marked"] is False
+    assert r["hasKey"] is False
+
+
+def test_deck_removalMark_survives_toExport_roundtrip(js):
+    r = js.run("""(function () {
+        var d = new __exposed.Deck();
+        d.addWithQuantity(%s, 1);
+        d.setRemovalMark('u1', '', true);
+        var d2 = new __exposed.Deck();
+        d2.fromImport(d.toExport());
+        return d2.cards[0].markedForRemoval;
+    })()""" % js_card(card(uuid="u1")))
+    assert r is True
+
+
+def test_renderCardRow_marks_replacement_candidate(js):
+    r = js.run("__exposed.renderCardRow(%s)" % js_card(card(uuid="u1", markedForRemoval=True)))
+    assert "marked-for-removal" in r
+
+
+def test_removalReportData_groups_cuts_and_same_type_replacements(js):
+    r = js.run("""(function () {
+        var d = new __exposed.Deck();
+        d.addWithQuantity(%s, 1);
+        d.setRemovalMark('cut1', '', true);
+        d.addWithQuantity(%s, 1);
+        d.createSection('Maybeboard');
+        d.addToSection('Maybeboard', %s);
+        d.addToSection('Maybeboard', %s);
+        d.createSection('Sideboard');
+        d.addToSection('Sideboard', %s);
+        var report = d.removalReportData();
+        return {
+            cutCount: report.cutCount,
+            replacementCount: report.replacementCount,
+            groups: report.groups.map(function (g) {
+                return {
+                    type: g.type,
+                    cuts: g.cuts.map(function (e) { return e.card.name; }),
+                    replacements: g.replacements.map(function (e) { return e.card.name; }),
+                    sections: g.replacements.map(function (e) { return e.section; })
+                };
+            })
+        };
+    })()""" % (
+        js_card(card(uuid="cut1", name="Cut Creature", types="Creature", note="Too slow")),
+        js_card(card(uuid="keep1", name="Keep Creature", types="Creature")),
+        js_card(card(uuid="rep1", name="Replacement Creature", types="Creature", note="Better rate")),
+        js_card(card(uuid="rep2", name="Replacement Instant", types="Instant")),
+        js_card(card(uuid="rep3", name="Sideboard Creature", types="Creature")),
+    ))
+    assert r["cutCount"] == 1
+    assert r["replacementCount"] == 2
+    assert [g["type"] for g in r["groups"]] == ["Creature"]
+    group = r["groups"][0]
+    assert group["cuts"] == ["Cut Creature"]
+    assert group["replacements"] == ["Replacement Creature", "Sideboard Creature"]
+    assert group["sections"] == ["Maybeboard", "Sideboard"]
+
+
+def test_removalReportHTML_includes_images_notes_and_type_groups(js):
+    r = js.run("""(function () {
+        var d = new __exposed.Deck();
+        d.name = 'Report Deck';
+        d.addWithQuantity(%s, 1);
+        d.setRemovalMark('cut1', '', true);
+        d.createSection('Maybeboard');
+        d.addToSection('Maybeboard', %s);
+        var html = d.toRemovalReportHTML(function (size, scryfallId) {
+            return 'data:image/test;base64,' + scryfallId;
+        });
+        return {
+            hasType: html.indexOf('<h2 class="type-title">Creature') !== -1,
+            hasCut: html.indexOf('Cut Creature') !== -1,
+            hasReplacement: html.indexOf('Replacement Creature') !== -1,
+            hasCutImage: html.indexOf('data:image/test;base64,cut-scryfall') !== -1,
+            hasReplacementImage: html.indexOf('data:image/test;base64,rep-scryfall') !== -1,
+            hasCutNote: html.indexOf('Too slow') !== -1,
+            hasReplacementNote: html.indexOf('Better rate') !== -1,
+            hasReportTitle: html.indexOf('Report Deck — Removal &amp; Replacement Report') !== -1,
+            hasPreview: html.indexOf('id="card-image-preview"') !== -1,
+            hasHoverHandler: html.indexOf('mouseenter') !== -1
+        };
+    })()""" % (
+        js_card(card(uuid="cut1", name="Cut Creature", types="Creature",
+                     note="Too slow", scryfallId="cut-scryfall")),
+        js_card(card(uuid="rep1", name="Replacement Creature", types="Creature",
+                     note="Better rate", scryfallId="rep-scryfall")),
+    ))
+    assert r["hasType"] is True
+    assert r["hasCut"] is True
+    assert r["hasReplacement"] is True
+    assert r["hasCutImage"] is True
+    assert r["hasReplacementImage"] is True
+    assert r["hasCutNote"] is True
+    assert r["hasReplacementNote"] is True
+    assert r["hasReportTitle"] is True
+    assert r["hasPreview"] is True
+    assert r["hasHoverHandler"] is True
+
+
 # --------------------------------------------------------------------------- #
 # Deck model — toTextExport (Moxfield / Archidekt deckbox text)
 # --------------------------------------------------------------------------- #
@@ -1053,6 +1239,66 @@ def test_getSectionKey_case_insensitive(js):
     assert r == "Creature"
 
 
+def test_getManaValueGroup(js):
+    r = js.run("""(function () {
+        return [
+            __exposed.getManaValueGroup({ manaValue: 4 }),
+            __exposed.getManaValueGroup({ manaValue: 0 }),
+            __exposed.getManaValueGroup({ manaValue: 7 }),
+            __exposed.getManaValueGroup({})
+        ];
+    })()""")
+    assert r == ["4", "0", "7+", "0"]
+
+
+def test_compareManaValueGroups_orders_numeric_then_7plus(js):
+    r = js.run("""(function () {
+        return ['7+', '2', '0', '4'].sort(__exposed.compareManaValueGroups);
+    })()""")
+    assert r == ["0", "2", "4", "7+"]
+
+
+def test_getColorGroup_printed_colors_and_identity_fallback(js):
+    r = js.run("""(function () {
+        return [
+            __exposed.getColorGroup({ colors: 'W' }),
+            __exposed.getColorGroup({ colors: 'W, U' }),
+            __exposed.getColorGroup({ colors: '', colorIdentity: 'B, R' }),
+            __exposed.getColorGroup({}),
+            __exposed.getColorGroup({ colors: 'U', colorIdentity: 'U, G' })
+        ];
+    })()""")
+    assert r == ["White", "Multicolor", "Multicolor", "Colorless", "Blue"]
+
+
+def test_compareColorGroups_wubrg_then_multi_colorless(js):
+    r = js.run("""(function () {
+        return ['Colorless', 'Multicolor', 'Green', 'Blue', 'White']
+            .sort(__exposed.compareColorGroups);
+    })()""")
+    assert r == ["White", "Blue", "Green", "Multicolor", "Colorless"]
+
+
+def test_renderCardTagSummary_empty(js):
+    r = js.run("__exposed.renderCardTagSummary({ uuid: 'u1' }, '')")
+    assert "card-tag-summary empty-tags" in r
+    assert "Add tags" in r
+    assert "card-tag-summary-peek" not in r
+
+
+def test_renderCardTagSummary_first_tag_plus_count_and_peek(js):
+    r = js.run(
+        "__exposed.renderCardTagSummary({ uuid: 'u1', tags: ['Ramp', 'Draw', 'Removal'] }, 'Sideboard')"
+    )
+    assert "card-tag-summary has-tags" in r
+    assert "Ramp" in r
+    assert "+2" in r
+    assert "Draw" in r
+    assert "Removal" in r
+    assert "card-tag-summary-peek" in r
+    assert 'data-section="Sideboard"' in r
+
+
 def test_sortCardsForDisplay_by_name(js):
     r = js.run("""(function () {
         var cards = [{ name: 'Zebra', manaValue: 1 }, { name: 'Apple', manaValue: 5 }];
@@ -1222,12 +1468,19 @@ def test_renderManaSymbols_generic_and_colored(js):
 
 
 def test_renderManaSymbols_hybrid_and_phyrexian(js):
-    # mana-font defines compact classes: ms-wu, ms-wp, ms-2w.
+    # mana-font defines compact classes: ms-wu, ms-wp, ms-2w. Hybrid symbols
+    # also need ms-cost so the two half-glyphs render as one symbol.
     r = js.run("__exposed.renderManaSymbols('{W/U}{W/P}{2/W}{T}')")
-    assert r == ('<span class="ms ms-wu"></span>'
+    assert r == ('<span class="ms ms-cost ms-wu"></span>'
                  '<span class="ms ms-wp"></span>'
-                 '<span class="ms ms-2w"></span>'
+                 '<span class="ms ms-cost ms-2w"></span>'
                  '<span class="ms ms-tap"></span>')
+
+
+def test_renderManaSymbols_hybrid_cost_has_one_symbol_per_pip(js):
+    r = js.run("__exposed.renderManaSymbols('{1}{W/B}{W/B}')")
+    assert r.count('<span class="ms ') == 3
+    assert r.count('ms-cost') == 2
 
 
 def test_renderManaSymbols_empty(js):
@@ -1285,6 +1538,61 @@ def test_extractScryfallIdFromTransfer_file_fallback(js):
         return __exposed._extractScryfallIdFromTransfer(dt);
     })()""")
     assert r == "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+
+
+def test_extractScryfallIdFromTransfer_prefers_image_url(js):
+    r = js.run("""(function () {
+        var dt = {
+            getData: function (t) {
+                if (t === 'text/uri-list') {
+                    return 'https://example.com/card/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+                }
+                if (t === 'text/html') {
+                    return '<img src="https://cards.scryfall.io/normal/front/d/1/' +
+                        'd1f67dc6-473c-4c98-bd03-cd1e53acb7e1.jpg?1787745713">';
+                }
+                return '';
+            },
+            files: []
+        };
+        return __exposed._extractScryfallIdFromTransfer(dt);
+    })()""")
+    assert r == "d1f67dc6-473c-4c98-bd03-cd1e53acb7e1"
+
+
+def test_extractCardNameFromTransfer_strips_scryfall_set_suffix(js):
+    r = js.run("""(function () {
+        var dt = {
+            getData: function (t) {
+                if (t === 'text/html') {
+                    return '<img src="https://cards.scryfall.io/normal/front/d/1/' +
+                        'd1f67dc6-473c-4c98-bd03-cd1e53acb7e1.jpg" ' +
+                        'alt="Lightning Bolt (The Zeta Set #184)">';
+                }
+                return '';
+            },
+            files: []
+        };
+        return __exposed._extractCardNameFromTransfer(dt);
+    })()""")
+    assert r == "Lightning Bolt"
+
+
+def test_extractCardNameFromTransfer_keeps_dfc_name(js):
+    r = js.run("""(function () {
+        var dt = {
+            getData: function (t) {
+                if (t === 'text/html') {
+                    return '<img alt="Delver of Secrets // Insectile Aberration ' +
+                        '(Innistrad Remastered #457)">';
+                }
+                return '';
+            },
+            files: []
+        };
+        return __exposed._extractCardNameFromTransfer(dt);
+    })()""")
+    assert r == "Delver of Secrets // Insectile Aberration"
 
 
 # --------------------------------------------------------------------------- #
@@ -1368,3 +1676,133 @@ def test_review_notes_round_trip(js):
         "(function(){var d = new __exposed.Deck();"
         "d.fromImport({reviewNotes: 'Rule 0 notes'}); return d.reviewNotes;})()"
     ) == "Rule 0 notes"
+
+
+# --------------------------------------------------------------------------- #
+# QA deep-dive regressions (D-1, D-4, D-5, D-7, D-8, D-11, D-12, D-13)
+# --------------------------------------------------------------------------- #
+
+def test_analysis_payload_includes_doctor_owned_brief_fields(js):
+    payload = js.run(
+        "(function(){"
+        "__exposed._reset();"
+        "__exposed.deck.deckBrief = {version: 1, win_plans: ['combat']};"
+        "__exposed.deck.reviewNotes = 'Rule 0: no extra turns';"
+        "return __exposed.analysisPayload();"
+        "})()"
+    )
+    assert payload["deckBrief"] == {"version": 1, "win_plans": ["combat"]}
+    assert payload["reviewNotes"] == "Rule 0: no extra turns"
+
+
+def test_move_from_section_to_full_main_is_rejected(js):
+    r = js.run("""(function () {
+        var d = new __exposed.Deck();
+        d.addWithQuantity(%s, 100);
+        d.createSection('Maybeboard');
+        d.addToSection('Maybeboard', %s);
+        var result = d.moveCardBetweenSections(d.sections['Maybeboard'][0], 'Maybeboard', '');
+        return {
+            error: result.error || '',
+            total: d.getTotalCount(),
+            stillInSection: d.getSectionCount('Maybeboard')
+        };
+    })()""" % (
+        js_card(card(uuid="land", name="Forest", supertypes="Basic", types="Land")),
+        js_card(card(uuid="extra", name="Extra Creature", types="Creature")),
+    ))
+    assert "exceed" in r["error"]
+    assert r["total"] == 100
+    assert r["stillInSection"] == 1
+
+
+def test_create_section_rejects_prototype_pollution_names(js):
+    r = js.run("""(function () {
+        var d = new __exposed.Deck();
+        var proto = d.createSection('__proto__');
+        var ctor = d.createSection('constructor');
+        var ok = d.createSection('Safe');
+        return {
+            proto: proto,
+            ctor: ctor,
+            ok: ok,
+            keys: Object.keys(d.sections),
+            unsafe: __exposed.isUnsafeSectionName('__proto__')
+        };
+    })()""")
+    assert r["proto"]["error"] == "Reserved name."
+    assert r["ctor"]["error"] == "Reserved name."
+    assert r["ok"]["ok"] is True
+    assert r["keys"] == ["Safe"]
+    assert r["unsafe"] is True
+
+
+def test_from_import_skips_prototype_pollution_sections(js):
+    r = js.run("""(function () {
+        var d = new __exposed.Deck();
+        d.fromImport(JSON.parse('{"sections": {"__proto__": [{"uuid":"a"}], "constructor": [{"uuid":"b"}], "Safe": [{"uuid":"c"}]}}'));
+        return { keys: Object.keys(d.sections), safeCount: d.getSectionCount('Safe') };
+    })()""")
+    assert r["keys"] == ["Safe"]
+    assert r["safeCount"] == 1
+
+
+def test_removal_report_uses_replace_badge_class(js):
+    r = js.run("""(function () {
+        var d = new __exposed.Deck();
+        d.name = 'Report Deck';
+        d.addWithQuantity(%s, 1);
+        d.setRemovalMark('cut1', '', true);
+        d.createSection('Maybeboard');
+        d.addToSection('Maybeboard', %s);
+        return d.toRemovalReportHTML(function () { return ''; });
+    })()""" % (
+        js_card(card(uuid="cut1", name="Cut Creature", types="Creature")),
+        js_card(card(uuid="rep1", name="Replacement Creature", types="Creature")),
+    ))
+    assert 'class="badge replace"' in r
+    assert 'class="badge replacement"' not in r
+
+
+def test_history_section_is_escaped_and_closing_flush_is_keepalive():
+    source = open(SRC_PATH).read()
+    # D-1: section names are arbitrary user strings and must be escaped.
+    assert "escapeHtml(historyDate(event.timestamp)) + escapeHtml(section)" in source
+    # D-12: closing the tab must use a keepalive/beacon history flush.
+    assert "navigator.sendBeacon(" in source
+    assert "'/api/deck/history/save'" in source
+    assert "keepalive: true" in source
+    assert "flushHistory(true)" in source
+
+
+def test_snapshot_uses_live_deck_and_restore_cancels_pending_save():
+    source = open(SRC_PATH).read()
+    # D-4: snapshot the editor state and cancel autosave before restoring.
+    assert "deck: deck.toExport()" in source
+    assert "if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }" in source
+    assert "needsSave = false;" in source
+
+
+def test_section_renders_hide_the_tag_hover_preview():
+    source = open(SRC_PATH).read()
+    # D-13: a detached tag button never fires pointerout after innerHTML swap.
+    assert "function renderSections() {\n        hideTagHoverPreview();" in source
+    assert "function renderCustomSections() {\n        hideTagHoverPreview();" in source
+
+
+def test_live_deck_carries_the_optimistic_concurrency_token():
+    source = open(SRC_PATH).read()
+    # D-6: the builder echoes the loaded hash and handles a 409 conflict.
+    assert "exportData.baseHash = deck._serverHash" in source
+    assert "data.code === 'conflict'" in source
+    assert "handleSaveConflict(data)" in source
+
+
+def test_from_import_captures_server_content_hash(js):
+    r = js.run(
+        "(function(){var d = new __exposed.Deck();"
+        "d.fromImport({name: 'Deck', _contentHash: 'abc123'});"
+        "return {hash: d._serverHash, exported: d.toExport()._contentHash};})()"
+    )
+    assert r["hash"] == "abc123"
+    assert r.get("exported") is None

@@ -97,11 +97,16 @@ def review_fingerprint(
 
 def fingerprint_options(options: Mapping[str, Any]) -> dict[str, Any]:
     """Only the options that affect the deck analysis/report fingerprint."""
+    prompt = str(options.get("review_prompt") or "")
     return {
         "target_bracket": options.get("target_bracket"),
         "brief": options.get("brief") or "",
         "currency": options.get("currency"),
         "use_llm": bool(options.get("use_llm")),
+        "verify_llm": bool(options.get("verify_llm")),
+        "review_prompt": (
+            hashlib.sha256(prompt.encode("utf-8")).hexdigest() if prompt else ""
+        ),
         "max_adds": options.get("max_adds"),
         "max_cuts": options.get("max_cuts"),
         "max_mana_value": options.get("max_mana_value"),
@@ -703,9 +708,18 @@ def validate_analysis(
             continue
         item = dict(item)
         replaces = str(item.get("replaces") or "").strip()
-        if replaces and _front_name(replaces) not in deck_names:
+        replaces_key = _front_name(replaces)
+        if replaces and replaces_key == commander_name:
+            item["replaces"] = None
+            warnings.append(f"{name} named the commander as a replacement; the replacement was ignored.")
+        elif replaces and replaces_key not in deck_names:
             item["replaces"] = None
             warnings.append(f"{name} named a replacement not in the deck; the replacement was ignored.")
+        elif replaces and replaces_key in keep_names:
+            # Cuts honour must-keep; the replacement channel must too, otherwise
+            # an add can remove a card the user explicitly protected.
+            item["replaces"] = None
+            warnings.append(f"{name} named a must-keep card as a replacement; the replacement was ignored.")
         adds.append(item)
 
     raw_cuts = analysis.get("cuts")

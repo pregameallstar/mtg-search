@@ -192,7 +192,7 @@ def test_mcp_search_cards_uses_canonical_builder(search_db_path, monkeypatch):
     monkeypatch.setattr(
         mcp_server, "db_path", lambda *args, **kwargs: str(search_db_path)
     )
-    cards = mcp_server.search_cards(name="Sol", sort="edhrec", limit=10)
+    cards = mcp_server.search_cards(name="Sol", sort="edhrec", limit=10, compact=False)
     assert [card["name"] for card in cards] == ["Sol Ring"]
     assert cards[0]["types"] == "Artifact"
     assert cards[0]["manaValue"] == 1

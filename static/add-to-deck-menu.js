@@ -16,8 +16,9 @@
         .then(function (r) { return r.json(); })
         .then(function (data) {
             if (data.success) {
-                var target = section ? '"' + section + '"' : 'Main Deck';
-                ContextMenu.toast('Added: ' + (data.name || cardName) + ' — ' + deckName + ' (' + target + ')');
+                var target = data.section || (section ? section : 'Main Deck');
+                var prefix = data.overflow ? 'Main deck full — added: ' : 'Added: ';
+                ContextMenu.toast(prefix + (data.name || cardName) + ' — ' + deckName + ' (' + target + ')');
             } else {
                 ContextMenu.toast(data.error || 'Failed to add card.');
             }
