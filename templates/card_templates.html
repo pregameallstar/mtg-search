@@ -43,7 +43,7 @@
                             {% for c, name in [('W','White'),('U','Blue'),('B','Black'),('R','Red'),('G','Green'),('C','Colorless')] %}
                             <label class="chip color-{{ c.lower() }}">
                                 <input type="checkbox" value="{{ c }}" class="tpl-color-cb" autocomplete="off">
-                                <span class="ms ms-{{ c.lower() }}"></span> {{ name }}
+                                <span class="ms ms-cost ms-{{ c.lower() }}"></span> {{ name }}
                             </label>
                             {% endfor %}
                         </div>
@@ -60,7 +60,7 @@
                             {% for c, name in [('W','White'),('U','Blue'),('B','Black'),('R','Red'),('G','Green'),('C','Colorless')] %}
                             <label class="chip color-{{ c.lower() }}">
                                 <input type="checkbox" value="{{ c }}" class="tpl-ci-cb" autocomplete="off">
-                                <span class="ms ms-{{ c.lower() }}"></span> {{ name }}
+                                <span class="ms ms-cost ms-{{ c.lower() }}"></span> {{ name }}
                             </label>
                             {% endfor %}
                         </div>

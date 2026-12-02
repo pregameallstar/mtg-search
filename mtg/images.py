@@ -92,14 +92,10 @@ def fetch_scryfall_image(image_dir, scryfall_id, size, face):
 
 # --- Mana symbol helpers ---
 
-# mana-font draws these symbols as two half-glyphs and only combines the halves
-# into one symbol when `ms-cost` is present. Without it, `{W/B}` renders as two
-# full symbols and a cost like `{1}{W/B}{W/B}` looks like five pips instead of
-# three.
-SPLIT_SYMBOL_CLASSES = frozenset({
-    "wu", "ub", "br", "rg", "gw", "wb", "ur", "bg", "rw", "gu",
-    "2w", "2u", "2b", "2r", "2g",
-})
+# `ms-cost` gives a symbol its colored pip background and is also what makes
+# mana-font combine a hybrid's two half-glyphs into one symbol. Utility symbols
+# (tap, energy, planeswalker) are not mana and stay plain.
+NON_MANA_SYMBOL_CLASSES = frozenset({"tap", "e", "pw"})
 
 
 def mana_symbols(cost):
@@ -122,16 +118,16 @@ def mana_symbols(cost):
     # because escaping leaves braces untouched.
     result = html_escape(str(cost), quote=False)
     for text, cls in SYMBOLS.items():
-        if cls in SPLIT_SYMBOL_CLASSES:
-            replacement = f'<i class="ms ms-cost ms-{cls}"></i>'
-        else:
+        if cls in NON_MANA_SYMBOL_CLASSES:
             replacement = f'<i class="ms ms-{cls}"></i>'
+        else:
+            replacement = f'<i class="ms ms-cost ms-{cls}"></i>'
         result = result.replace(text, replacement)
     # Fallback: bare generic/colorless — {X}, {2}, {10}, etc. mana-font
     # classes are lowercase (ms-x), so normalize X as well as digits.
     result = re.sub(
         r'\{(X|\d+)\}',
-        lambda m: f'<i class="ms ms-{m.group(1).lower()}"></i>',
+        lambda m: f'<i class="ms ms-cost ms-{m.group(1).lower()}"></i>',
         result,
     )
     return result

@@ -11,6 +11,11 @@
     var MAX_CARDS = 100;
     var DEFAULT_OVERFLOW_SECTION = 'Maybeboard';
     var CARD_COLORS = 'WUBRG';
+    // Utility glyphs that are not mana and should not get the cost pip style.
+    var NON_MANA_SYMBOL_CLASSES = {
+        tap: true, untap: true, e: true, pw: true,
+        p: true, y: true, z: true, infinity: true
+    };
     var TYPE_ORDER = [
         'Creature', 'Instant', 'Sorcery', 'Artifact',
         'Enchantment', 'Planeswalker', 'Battle', 'Land',
@@ -1862,7 +1867,7 @@
                 .split(',')
                 .map(function (ci) { return ci.trim().toUpperCase(); })
                 .filter(function (ci) { return /^[WUBRG]$/.test(ci); })
-                .map(function (ci) { return '<span class="ms ms-' + ci.toLowerCase() + '"></span>'; })
+                .map(function (ci) { return '<span class="ms ms-cost ms-' + ci.toLowerCase() + '"></span>'; })
                 .join('');
             slot.innerHTML =
                 '<div class="commander-slot-filled">' +
@@ -2563,7 +2568,7 @@
             if (colorCounts[c] > 0) {
                 var pct = Math.round(colorCounts[c] / total * 100);
                 html += '<span class="color-bar-label" style="color:' + colorHex[c] + '">' +
-                    '<span class="ms ms-' + c.toLowerCase() + '"></span> ' + colorCounts[c] +
+                    '<span class="ms ms-cost ms-' + c.toLowerCase() + '"></span> ' + colorCounts[c] +
                 '</span> ';
             }
         });
@@ -2943,11 +2948,11 @@
                 // into an HTML class/attribute.
                 return escapeHtml(match);
             }
-            // mana-font draws hybrid symbols as two half-glyphs; `ms-cost` is
-            // what combines them into one symbol. Without it {W/B} renders as
-            // two full symbols (so {1}{W/B}{W/B} looks like five pips).
-            var isSplit = /^[wubrgc]{2}$/.test(cls) || /^\d+[wubrgc]$/.test(cls);
-            return '<span class="ms ' + (isSplit ? 'ms-cost ' : '') +
+            // `ms-cost` gives a mana symbol its colored pip background and is
+            // also what makes mana-font combine a hybrid's two half-glyphs
+            // into one symbol (without it {W/B} looks like {W}{B}).
+            var isMana = !NON_MANA_SYMBOL_CLASSES.hasOwnProperty(cls);
+            return '<span class="ms ' + (isMana ? 'ms-cost ' : '') +
                 'ms-' + cls + '"></span>';
         });
     }

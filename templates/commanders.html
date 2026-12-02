@@ -26,7 +26,7 @@
                         <input type="checkbox" class="commander-ci-cb" value="{{ c }}"
                                {% if c in ci %}checked{% endif %}
                                onchange="syncCommanderCI(this)">
-                        <span class="ms ms-{{ c.lower() }}"></span> {{ name }}
+                        <span class="ms ms-cost ms-{{ c.lower() }}"></span> {{ name }}
                     </label>
                     {% endfor %}
                 </div>

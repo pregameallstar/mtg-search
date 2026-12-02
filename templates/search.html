@@ -47,7 +47,7 @@
                 <label class="chip color-{{ c.lower() }} {% if c in color %}active{% endif %}">
                     <input type="checkbox" value="{{ c }}" name="color_check" autocomplete="off"
                            {% if c in color %}checked{% endif %} onchange="syncColorChips(this, 'color')">
-                    <span class="ms ms-{{ c.lower() }}"></span> {{ name }}
+                    <span class="ms ms-cost ms-{{ c.lower() }}"></span> {{ name }}
                 </label>
                 {% endfor %}
             </div>
@@ -65,7 +65,7 @@
                 <label class="chip color-{{ c.lower() }} {% if c in ci %}active{% endif %}">
                     <input type="checkbox" value="{{ c }}" autocomplete="off"
                            {% if c in ci %}checked{% endif %} onchange="syncColorChips(this, 'ci')">
-                    <span class="ms ms-{{ c.lower() }}"></span> {{ name }}
+                    <span class="ms ms-cost ms-{{ c.lower() }}"></span> {{ name }}
                 </label>
                 {% endfor %}
             </div>

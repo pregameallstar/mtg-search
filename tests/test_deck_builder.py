@@ -1464,23 +1464,31 @@ def test_computeDeckCost_empty_deck(js):
 
 def test_renderManaSymbols_generic_and_colored(js):
     r = js.run("__exposed.renderManaSymbols('{2}{W}')")
-    assert r == '<span class="ms ms-2"></span><span class="ms ms-w"></span>'
+    assert r == ('<span class="ms ms-cost ms-2"></span>'
+                 '<span class="ms ms-cost ms-w"></span>')
 
 
 def test_renderManaSymbols_hybrid_and_phyrexian(js):
-    # mana-font defines compact classes: ms-wu, ms-wp, ms-2w. Hybrid symbols
-    # also need ms-cost so the two half-glyphs render as one symbol.
+    # mana-font defines compact classes: ms-wu, ms-wp, ms-2w. Mana symbols
+    # also need ms-cost so they are colored and hybrids render as one symbol.
     r = js.run("__exposed.renderManaSymbols('{W/U}{W/P}{2/W}{T}')")
     assert r == ('<span class="ms ms-cost ms-wu"></span>'
-                 '<span class="ms ms-wp"></span>'
+                 '<span class="ms ms-cost ms-wp"></span>'
                  '<span class="ms ms-cost ms-2w"></span>'
                  '<span class="ms ms-tap"></span>')
+
+
+def test_renderManaSymbols_all_mana_symbols_are_colored(js):
+    r = js.run(
+        "__exposed.renderManaSymbols('{W}{U}{B}{R}{G}{C}{S}{1}{10}{X}{W/U}{2/W}{W/P}')"
+    )
+    assert r.count('ms-cost') == 13
 
 
 def test_renderManaSymbols_hybrid_cost_has_one_symbol_per_pip(js):
     r = js.run("__exposed.renderManaSymbols('{1}{W/B}{W/B}')")
     assert r.count('<span class="ms ') == 3
-    assert r.count('ms-cost') == 2
+    assert r.count('ms-cost') == 3
 
 
 def test_renderManaSymbols_empty(js):
@@ -1613,7 +1621,7 @@ def test_search_result_card_html_has_deck_drag_attributes(js):
     assert 'data-number="1"' in rendered
     assert "Sol Ring" in rendered
     assert "Artifact" in rendered
-    assert "ms ms-1" in rendered
+    assert "ms-cost ms-1" in rendered
 
 
 def test_search_result_card_html_escapes_text(js):
