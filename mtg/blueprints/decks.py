@@ -145,6 +145,10 @@ def api_deck_save():
                         body[key] = existing[key]
                     else:
                         body.pop(key, None)
+            # Enforce the commander/main-deck invariant server-side too: a
+            # stale client or API caller must not persist the same card in both
+            # places (which double-counts the deck).
+            _strip_commander_from_main(body)
             write_json_atomic(fpath, body)
             saved_hash = deck_save_hash(body)
             # Baseline/first snapshot, then at most one automatic snapshot per
@@ -350,6 +354,32 @@ MAX_MAIN_DECK = 100
 DEFAULT_OVERFLOW_SECTION = "Maybeboard"
 
 
+def _strip_commander_from_main(deck):
+    """Drop a stale 99 copy of the commander from a deck (in place).
+
+    Older Deck Builder saves could contain the same card both in the commander
+    slot and the main deck, which made the UI list it as a creature and count
+    the deck twice. Returns True when a card was removed.
+    """
+    if not isinstance(deck, dict):
+        return False
+    commander = deck.get("commander")
+    if not isinstance(commander, dict):
+        return False
+    commander_uuid = str(commander.get("uuid") or "")
+    cards = deck.get("cards")
+    if not commander_uuid or not isinstance(cards, list):
+        return False
+    kept = [
+        card for card in cards
+        if not (isinstance(card, dict) and str(card.get("uuid") or "") == commander_uuid)
+    ]
+    if len(kept) == len(cards):
+        return False
+    deck["cards"] = kept
+    return True
+
+
 def _deck_main_total(deck):
     """Count main-deck cards (including the commander) for the 100-card cap."""
     total = 0
@@ -521,6 +551,19 @@ def api_deck_add_card():
                 overflow = True
 
             deck_card = _card_to_deck_json(card)
+
+            # The commander is not part of the 99. Refuse to add its uuid to
+            # the main deck, or the card is listed as a creature and counted
+            # a second time.
+            commander = deck.get("commander")
+            if (
+                not section
+                and isinstance(commander, dict)
+                and str(commander.get("uuid") or "") == str(deck_card.get("uuid") or "")
+            ):
+                return jsonify({
+                    "error": "This card is already your commander.",
+                }), 409
 
             if section:
                 sections = deck.get("sections")

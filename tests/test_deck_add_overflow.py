@@ -39,6 +39,16 @@ def _scryfall_id(search_db_path, name):
         conn.close()
 
 
+def _card_uuid(search_db_path, name):
+    conn = sqlite3.connect(search_db_path)
+    try:
+        return conn.execute(
+            "SELECT uuid FROM cards WHERE name = ? LIMIT 1", (name,)
+        ).fetchone()[0]
+    finally:
+        conn.close()
+
+
 def _save_deck(client, name, cards=None, sections=None):
     return client.post("/api/deck/save", json={
         "name": name,
@@ -180,3 +190,59 @@ def test_allow_overflow_false_keeps_full_deck_error(client):
     })
     assert rv.status_code == 409
     assert "full" in rv.get_json()["error"].lower()
+
+
+# --------------------------------------------------------------------------- #
+# Commander must not also be in the main deck
+# --------------------------------------------------------------------------- #
+
+def test_add_card_rejects_current_commander(client, search_db_path):
+    commander_uuid = _card_uuid(search_db_path, "Lightning Bolt")
+    assert client.post("/api/deck/save", json={
+        "name": "Commander Deck",
+        "commander": {
+            "uuid": commander_uuid,
+            "setCode": "2X2",
+            "number": "117",
+            "name": "Lightning Bolt",
+        },
+        "cards": [],
+        "sections": {},
+    }).status_code == 200
+
+    rv = client.post("/api/deck/add-card", json={
+        "deck": "Commander Deck",
+        "setCode": "2X2",
+        "number": "117",
+    })
+    assert rv.status_code == 409
+    assert "already your commander" in rv.get_json()["error"]
+
+    deck = next(
+        d for d in client.get("/api/deck/list").get_json()
+        if d["name"] == "Commander Deck"
+    )
+    assert deck["cards"] == []
+
+
+def test_save_strips_stale_commander_copy_from_main(client):
+    assert client.post("/api/deck/save", json={
+        "name": "Legacy Commander Deck",
+        "commander": {
+            "uuid": "cmdr-uuid",
+            "name": "The General",
+            "isLegendary": True,
+            "isCreature": True,
+        },
+        "cards": [
+            {"uuid": "cmdr-uuid", "name": "The General", "quantity": 1},
+            {"uuid": "sol-ring", "name": "Sol Ring", "quantity": 1},
+        ],
+        "sections": {},
+    }).status_code == 200
+
+    deck = next(
+        d for d in client.get("/api/deck/list").get_json()
+        if d["name"] == "Legacy Commander Deck"
+    )
+    assert [c["name"] for c in deck["cards"]] == ["Sol Ring"]

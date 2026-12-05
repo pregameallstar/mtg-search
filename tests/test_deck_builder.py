@@ -71,6 +71,7 @@ _EXPOSE_JS = """    // ── test harness: expose pure logic (closure-aware) �
         getCardRoles: getCardRoles,
         getPrimaryCategory: getPrimaryCategory,
         analysisPayload: analysisPayload,
+        replaceCommander: replaceCommander,
         isUnsafeSectionName: isUnsafeSectionName,
         searchResultCardHtml: searchResultCardHtml,
         Deck: Deck,
@@ -514,17 +515,130 @@ def test_deck_overflow_uses_selected_section(js):
     assert r["maybeboard"] == []
 
 
-def test_deck_addCardTo99_puts_commander_card_in_99(js):
+def test_deck_addCardTo99_rejects_current_commander(js):
     r = js.run("""(function () {
         var d = new __exposed.Deck();
         var c = %s;
         d.commander = c;
         var res = d.addCardTo99(c);
-        return { res: res, cards: d.cards.length, commander: d.commander ? d.commander.name : null };
+        return { res: res, cards: d.cards.length, total: d.getTotalCount(),
+                 commander: d.commander ? d.commander.name : null };
     })()""" % js_card(card(uuid="u1", name="The General", isLegendary=True, isCreature=True)))
-    assert r["res"]["ok"] is True
-    assert r["cards"] == 1          # commander card is also in the 99
+    assert "already your commander" in r["res"]["error"]
+    assert r["cards"] == 0
+    assert r["total"] == 1
     assert r["commander"] == "The General"
+
+
+def test_deck_addCardTo99_allows_other_legendary_creature(js):
+    r = js.run("""(function () {
+        var d = new __exposed.Deck();
+        d.commander = %s;
+        var res = d.addCardTo99(%s);
+        return { res: res, cards: d.cards.map(function (c) { return c.name; }),
+                 total: d.getTotalCount() };
+    })()""" % (
+        js_card(card(uuid="u1", name="The General", isLegendary=True, isCreature=True)),
+        js_card(card(uuid="u2", name="Lieutenant", isLegendary=True, isCreature=True)),
+    ))
+    assert r["res"]["ok"] is True
+    assert r["cards"] == ["Lieutenant"]
+    assert r["total"] == 2
+
+
+def test_deck_replaceCommander_removes_existing_99_copy(js):
+    r = js.run("""(function () {
+        // replaceCommander is a closure helper and operates on the singleton.
+        var d = __exposed.deck;
+        var c = %s;
+        d.addCardTo99(c);
+        var promoted = __exposed.replaceCommander(c);
+        return { promoted: promoted, cards: d.cards.length, total: d.getTotalCount(),
+                 commander: d.commander && d.commander.name };
+    })()""" % js_card(card(uuid="u1", name="The General", isLegendary=True, isCreature=True)))
+    assert r["promoted"] is True
+    assert r["cards"] == 0
+    assert r["total"] == 1
+    assert r["commander"] == "The General"
+
+
+def test_deck_addCard_promotes_existing_99_copy_to_commander(js):
+    r = js.run("""(function () {
+        var d = new __exposed.Deck();
+        var c = %s;
+        d.addCardTo99(c);       // no commander yet -> main deck
+        var res = d.addCard(c); // promotes it to the commander slot
+        return { res: res, cards: d.cards.length, total: d.getTotalCount(),
+                 commander: d.commander && d.commander.name };
+    })()""" % js_card(card(uuid="u1", name="The General", isLegendary=True, isCreature=True)))
+    assert r["res"]["isCommander"] is True
+    assert r["cards"] == 0
+    assert r["total"] == 1
+    assert r["commander"] == "The General"
+
+
+def test_deck_fromImport_drops_commander_copy_from_main(js):
+    r = js.run("""(function () {
+        var commander = %s;
+        var other = %s;
+        var d = new __exposed.Deck();
+        d.fromImport({
+            name: 'Legacy Save',
+            commander: commander,
+            cards: [Object.assign({}, commander, { quantity: 1 }), other]
+        });
+        return {
+            names: d.cards.map(function (c) { return c.name; }),
+            total: d.getTotalCount(),
+            commander: d.commander && d.commander.name
+        };
+    })()""" % (
+        js_card(card(uuid="u1", name="The General", isLegendary=True, isCreature=True)),
+        js_card(card(uuid="u2", name="Sol Ring", types="Artifact")),
+    ))
+    assert r["names"] == ["Sol Ring"]
+    assert r["total"] == 2          # commander + Sol Ring, not 3
+    assert r["commander"] == "The General"
+
+
+def test_deck_getTotalCount_does_not_double_count_stale_commander_copy(js):
+    r = js.run("""(function () {
+        var d = new __exposed.Deck();
+        var c = %s;
+        d.commander = c;
+        d.cards = [Object.assign({}, c, { quantity: 1 })];
+        return d.getTotalCount();
+    })()""" % js_card(card(uuid="u1", name="The General", isLegendary=True, isCreature=True)))
+    assert r == 1
+
+
+def test_deck_addWithQuantity_rejects_current_commander(js):
+    r = js.run("""(function () {
+        var d = new __exposed.Deck();
+        var c = %s;
+        d.commander = c;
+        var res = d.addWithQuantity(c, 1);
+        return { res: res, cards: d.cards.length, total: d.getTotalCount() };
+    })()""" % js_card(card(uuid="u1", name="The General", isLegendary=True, isCreature=True)))
+    assert "already your commander" in r["res"]["error"]
+    assert r["cards"] == 0
+    assert r["total"] == 1
+
+
+def test_deck_move_commander_copy_to_main_is_rejected(js):
+    r = js.run("""(function () {
+        var d = new __exposed.Deck();
+        var c = %s;
+        d.commander = c;
+        d.createSection('Sideboard');
+        d.addToSection('Sideboard', c);
+        var res = d.moveCardBetweenSections(d.sections['Sideboard'][0], 'Sideboard', '');
+        return { error: res.error, main: d.cards.length,
+                 side: d.sections['Sideboard'].length };
+    })()""" % js_card(card(uuid="u1", name="The General", isLegendary=True, isCreature=True)))
+    assert "already your commander" in r["error"]
+    assert r["main"] == 0
+    assert r["side"] == 1
 
 
 # --------------------------------------------------------------------------- #

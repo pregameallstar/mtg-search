@@ -256,10 +256,16 @@
         // Commander logic
         if (cardData.isLegendary && cardData.isCreature) {
             if (!this.commander) {
+                // A card can already be in the 99 (e.g. loaded from an older
+                // save or added before the commander was set). It becomes the
+                // commander, so drop that main-deck copy instead of counting
+                // the same card twice.
+                this._removeMainCard(cardData.uuid);
                 this.commander = cardData;
                 recordHistoryEvent('add', cardData, 'commander');
                 return { ok: true, isCommander: true };
             } else if (this.commander.uuid === cardData.uuid) {
+                this._removeMainCard(cardData.uuid);
                 return { ok: true, isCommander: true }; // already set
             }
             // Try to replace commander
@@ -297,12 +303,14 @@
     Deck.prototype.addCardTo99 = function (cardData) {
         if (!cardData || !cardData.uuid) return { error: 'Invalid card data.' };
 
-        // If this is the commander card, treat as a regular card (put in 99)
+        // The commander is a separate card, not part of the 99. Adding its
+        // uuid to the main deck would make the UI show it in the creature list
+        // and count the deck twice.
         if (this.commander && this.commander.uuid === cardData.uuid) {
-            return this._addToMain(cardData);
+            return { error: 'This card is already your commander.' };
         }
 
-        // Legendary creatures can also be in the 99 — skip commander logic
+        // Other legendary creatures can be in the 99 — skip commander logic.
         return this._addToMain(cardData);
     };
 
@@ -402,6 +410,9 @@
             if (!target) return { error: 'Section "' + toSection + '" does not exist.' };
         } else {
             target = this.cards;
+            if (this.commander && this.commander.uuid === movedCard.uuid) {
+                return { error: 'This card is already your commander.' };
+            }
             var alreadyInMain = target.find(function (c) { return c.uuid === movedCard.uuid; });
             if (this.getTotalCount() + (movedCard.quantity || 1) > MAX_CARDS) {
                 return { error: 'Moving this card would exceed the ' + MAX_CARDS + '-card limit.' };
@@ -461,6 +472,17 @@
         return { ok: true, marked: !!marked, card: card };
     };
 
+    Deck.prototype._removeMainCard = function (uuid) {
+        /* Remove a main-deck copy without touching the commander slot. Used
+           when a card is promoted to commander so it does not remain in the
+           99 and get counted twice. */
+        var idx = this.cards.findIndex(function (c) { return c.uuid === uuid; });
+        if (idx === -1) return null;
+        var removed = this.cards[idx];
+        this.cards.splice(idx, 1);
+        return removed;
+    };
+
     Deck.prototype.removeCard = function (uuid) {
         if (this.commander && this.commander.uuid === uuid) {
             recordHistoryEvent('remove', this.commander, 'commander');
@@ -482,6 +504,9 @@
         if (!cardData || !cardData.uuid) return { error: 'Invalid card data.' };
         qty = parseInt(qty, 10);
         if (!qty || qty < 1) return { error: 'Quantity must be at least 1.' };
+        if (this.commander && this.commander.uuid === cardData.uuid) {
+            return { error: 'This card is already your commander.' };
+        }
 
         var currentTotal = this.getTotalCount();
         if (currentTotal + qty > MAX_CARDS) {
@@ -528,7 +553,15 @@
 
     Deck.prototype.getTotalCount = function () {
         var total = this.cards.reduce(function (sum, c) { return sum + c.quantity; }, 0);
-        if (this.commander) total += 1;
+        // Defensive: old saves may still have the commander in the 99 until
+        // fromImport normalizes them. Never count that same card twice.
+        if (this.commander) {
+            var commanderUuid = this.commander.uuid;
+            var commanderInMain = this.cards.some(function (c) {
+                return c.uuid === commanderUuid;
+            });
+            if (!commanderInMain) total += 1;
+        }
         return total;
     };
 
@@ -962,14 +995,20 @@
         this.pricingSections = data.pricingSections || {};
         this.overflowSection = data.overflowSection || DEFAULT_OVERFLOW_SECTION;
         this._serverHash = data._contentHash || null;
-        this.cards = (data.cards || []).map(function (c) {
-            var card = Object.assign({}, c, {
-                quantity: parseInt(c.quantity, 10) || 1
+        // Heal older saves that stored the commander in the 99 as well as the
+        // commander slot. Keeping it would show it as a creature and count the
+        // deck one card too high.
+        var commanderUuid = this.commander && this.commander.uuid;
+        this.cards = (data.cards || [])
+            .filter(function (c) { return !commanderUuid || c.uuid !== commanderUuid; })
+            .map(function (c) {
+                var card = Object.assign({}, c, {
+                    quantity: parseInt(c.quantity, 10) || 1
+                });
+                if (!card.tags) card.tags = [];
+                if (!card.note) card.note = '';
+                return card;
             });
-            if (!card.tags) card.tags = [];
-            if (!card.note) card.note = '';
-            return card;
-        });
         this.sections = Object.create(null);
         var sectionsData = data.sections || {};
         var self = this;
@@ -3711,6 +3750,9 @@
         } else {
             deck.removeCard(card.uuid);
         }
+        // The same card could also have a main-deck copy (e.g. promoted from
+        // the 99 via the commander picker). Drop it so it is only counted once.
+        deck._removeMainCard(card.uuid);
         // If there's an existing commander, move it to main/where this card came from
         if (deck.commander) {
             var oldCommander = Object.assign({}, deck.commander, { quantity: 1, tags: [] });
@@ -3750,6 +3792,9 @@
             }
             recordHistoryEvent('remove', deck.commander, 'commander');
         }
+        // Promoting a card that is already in the 99 must remove that copy,
+        // otherwise it appears in the creature list and counts twice.
+        deck._removeMainCard(card.uuid);
         deck.commander = Object.assign({}, card, { quantity: 1 });
         recordHistoryEvent('add', card, 'commander');
         return true;
