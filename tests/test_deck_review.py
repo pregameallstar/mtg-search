@@ -225,3 +225,48 @@ def test_fingerprint_options_include_verification_and_custom_prompt():
     assert base != changed_prompt
     assert base != changed_verify
     assert len(base["review_prompt"]) == 64
+
+
+def test_llm_error_hint_explains_unloaded_studio_model():
+    raw = (
+        "Error code: 400 - {'error': {'message': 'No model loaded. "
+        "Call POST /inference/load first.'}}"
+    )
+    hint = review._llm_error_hint(raw)
+    assert "Load a model" in hint
+    assert "No model loaded" in hint
+
+
+def test_llm_error_hint_passes_through_unknown_errors():
+    assert review._llm_error_hint("something odd") == "something odd"
+
+
+def test_run_llm_surfaces_actionable_model_error(monkeypatch):
+    def boom(*args, **kwargs):
+        raise RuntimeError("No model loaded. Call POST /inference/load first.")
+
+    monkeypatch.setattr(review, "llm_generate", boom)
+    data, err = review._run_llm(_deck(), {}, {}, [], {"llm": {"api_key": "test"}})
+    assert data is None
+    assert "Load a model" in err
+
+
+def test_review_prompt_includes_power_intent():
+    deck = _deck()
+    deck["deckBrief"] = {
+        "version": 1,
+        "archetype": "combo",
+        "win_plans": ["combo"],
+        "commander_role": "engine",
+        "plan_cards": ["Sol Ring"],
+    }
+    prompt = review._build_user_prompt(
+        deck,
+        {"counts": {}, "curve": {}, "roles": {}, "roleGaps": [],
+         "legality": {}, "bracket": {}, "health": {}},
+        {}, [], {"deckBrief": deck["deckBrief"]},
+    )
+    assert '"deck_brief"' in prompt
+    assert '"commander_role"' in prompt
+    assert '"engine"' in prompt
+    assert "Sol Ring" in prompt

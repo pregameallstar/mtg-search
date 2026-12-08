@@ -219,6 +219,1139 @@
         return 'Core';
     }
 
+    /* ─── Hand Simulator ─── */
+    // Monte Carlo opening-hand simulation. The simulator is pure (deck object +
+    // options in, plain result object out) so it can be exercised by the
+    // QuickJS test harness without a DOM.
+    var HAND_SIM_DEFAULT_ROLES = [
+        'Lands', 'Ramp', 'Card Draw', 'Card Selection', 'Targeted Removal',
+        'Board Wipe', 'Counterspell', 'Tutor', 'Protection', 'Recursion',
+        'Win Condition'
+    ];
+    var HAND_SIM_STORAGE_PREFIX = 'mtg-search-hand-sim:';
+    var HAND_SIM_DEFAULT_KEEP = 5;
+
+    function handSimDefaultRoles() {
+        // The server injects the canonical DEFAULT_ROLE_TARGETS keys. The
+        // fallback keeps the simulator usable if the config is missing.
+        var configured = window._mtgConfig && window._mtgConfig.defaultRoles;
+        if (Array.isArray(configured) && configured.length) return configured.slice();
+        return HAND_SIM_DEFAULT_ROLES.slice();
+    }
+
+    function handSimRoleKey(role) {
+        return String(role || '').trim().toLowerCase();
+    }
+
+    function handSimAddRole(list, role, seen) {
+        var name = String(role || '').trim();
+        var key = handSimRoleKey(name);
+        if (!key || seen[key]) return;
+        seen[key] = true;
+        list.push(name);
+    }
+
+    function handSimLegacyRoles(card) {
+        // Map the legacy single-bucket classifier to the default analysis roles.
+        var legacy = classifyCard(card);
+        if (legacy === 'Lands') return ['Lands'];
+        if (legacy === 'Ramp') return ['Ramp'];
+        if (legacy === 'Draw') return ['Card Draw'];
+        if (legacy === 'Removal') return ['Targeted Removal'];
+        return [];
+    }
+
+    function handSimCardRoles(card, tagLookup) {
+        var roles = [];
+        var seen = {};
+        var enriched = card && (card.rolesVersion ||
+            (Array.isArray(card.roles) && card.roles.length > 0));
+        var base = enriched && Array.isArray(card.roles) ? card.roles : handSimLegacyRoles(card);
+        base.forEach(function (role) { handSimAddRole(roles, role, seen); });
+
+        var tags = card && Array.isArray(card.tags) ? card.tags : [];
+        tags.forEach(function (tag) {
+            var name = String(tag || '').trim();
+            if (name && tagLookup[handSimRoleKey(name)]) {
+                handSimAddRole(roles, name, seen);
+            }
+        });
+        return roles;
+    }
+
+    function handSimRng(seed) {
+        // Deterministic xorshift32. A seed makes a dataset reproducible.
+        var state = (seed >>> 0) || 1;
+        return function () {
+            state ^= state << 13; state >>>= 0;
+            state ^= state >>> 17;
+            state ^= state << 5; state >>>= 0;
+            return state / 4294967296;
+        };
+    }
+
+    function buildHandSimPool(deck, options) {
+        // Expand the main deck by quantity. The commander and custom sections
+        // (Maybeboard, Sideboard, …) are not part of the library.
+        options = options || {};
+        var tagLookup = {};
+        (options.tagRoles || []).forEach(function (tag) {
+            var key = handSimRoleKey(tag);
+            if (key) tagLookup[key] = true;
+        });
+
+        var pool = [];
+        var cards = (deck && deck.cards) || [];
+        var commanderColors = handSimDeckColors(deck);
+        cards.forEach(function (card) {
+            if (!card) return;
+            var qty = Math.max(1, parseInt(card.quantity, 10) || 1);
+            var roles = handSimCardRoles(card, tagLookup);
+            var isLand = classifyCard(card) === 'Lands';
+            var landColors = isLand ? handSimLandColors(card, commanderColors) : [];
+            var key = card.uuid || card.name || ('card-' + pool.length);
+            for (var i = 0; i < qty; i++) {
+                pool.push({
+                    key: key,
+                    name: card.name || '',
+                    roles: roles,
+                    isLand: isLand,
+                    landColors: landColors
+                });
+            }
+        });
+        return pool;
+    }
+
+    function handSimTake(pool, indices, start, count, rng) {
+        // Partial Fisher-Yates from `start`. Positions before `start` are
+        // already-drawn cards, so a first-turn draw cannot duplicate the hand.
+        var n = indices.length;
+        var take = Math.min(count, Math.max(0, n - start));
+        var drawn = [];
+        for (var i = 0; i < take; i++) {
+            var pos = start + i;
+            var j = pos + Math.floor(rng() * (n - pos));
+            var tmp = indices[pos];
+            indices[pos] = indices[j];
+            indices[j] = tmp;
+            drawn.push(pool[indices[pos]]);
+        }
+        return drawn;
+    }
+
+    function handSimLandCount(hand) {
+        var count = 0;
+        for (var i = 0; i < hand.length; i++) {
+            if (hand[i].isLand) count++;
+        }
+        return count;
+    }
+
+    var HAND_SIM_COLORS = [
+        { key: 'W', name: 'White' },
+        { key: 'U', name: 'Blue' },
+        { key: 'B', name: 'Black' },
+        { key: 'R', name: 'Red' },
+        { key: 'G', name: 'Green' },
+        { key: 'C', name: 'Colorless' }
+    ];
+
+    function handSimColorList(value) {
+        var out = [];
+        var seen = {};
+        String(value || '').toUpperCase().replace(/[WUBRG]/g, function (color) {
+            if (!seen[color]) {
+                seen[color] = true;
+                out.push(color);
+            }
+            return color;
+        });
+        return out;
+    }
+
+    function handSimDeckColors(deck) {
+        var colors = [];
+        var seen = {};
+        function add(color) {
+            if (!seen[color]) {
+                seen[color] = true;
+                colors.push(color);
+            }
+        }
+        function collect(card) {
+            if (!card) return;
+            handSimColorList(card.colorIdentity || card.colors).forEach(add);
+        }
+        if (deck && deck.commander) collect(deck.commander);
+        if (!colors.length) {
+            (deck && deck.cards || []).forEach(collect);
+        }
+        return colors;
+    }
+
+    function handSimLandColors(card, commanderColors) {
+        var colors = [];
+        var seen = {};
+        function add(color) {
+            if (!seen[color]) {
+                seen[color] = true;
+                colors.push(color);
+            }
+        }
+
+        handSimColorList(card.colorIdentity || card.colors).forEach(add);
+        var text = String(card.text || '');
+        var addClauses = text.match(/\badd[^.\n]*/gi) || [];
+        addClauses.forEach(function (clause) {
+            var symbols = clause.match(/\{[WUBRGC]\}/gi) || [];
+            symbols.forEach(function (symbol) {
+                add(symbol.charAt(1).toUpperCase());
+            });
+            if (/any color/i.test(clause)) {
+                var anyColors = commanderColors && commanderColors.length
+                    ? commanderColors : ['W', 'U', 'B', 'R', 'G'];
+                anyColors.forEach(add);
+            }
+        });
+        if (!colors.length) colors.push('C');
+        return colors;
+    }
+
+    function handSimLandColorCounts(hand) {
+        var counts = { W: 0, U: 0, B: 0, R: 0, G: 0, C: 0 };
+        for (var i = 0; i < hand.length; i++) {
+            var colors = hand[i].landColors || [];
+            for (var j = 0; j < colors.length; j++) {
+                if (counts[colors[j]] === undefined) counts[colors[j]] = 0;
+                counts[colors[j]]++;
+            }
+        }
+        return counts;
+    }
+
+    function handSimColorMinimums(options) {
+        var raw = (options && options.colorMinimums) || {};
+        var mins = {};
+        HAND_SIM_COLORS.forEach(function (color) {
+            mins[color.key] = Math.max(0, Math.min(7, parseInt(raw[color.key], 10) || 0));
+        });
+        return mins;
+    }
+
+    function handSimHasColorMinimums(mins) {
+        for (var i = 0; i < HAND_SIM_COLORS.length; i++) {
+            if (mins[HAND_SIM_COLORS[i].key] > 0) return true;
+        }
+        return false;
+    }
+
+    function handSimMeetsMulligan(hand, minLands, colorMins, hasColorMins) {
+        if (minLands > 0 && handSimLandCount(hand) < minLands) return false;
+        if (!hasColorMins) return true;
+        var counts = handSimLandColorCounts(hand);
+        for (var i = 0; i < HAND_SIM_COLORS.length; i++) {
+            var key = HAND_SIM_COLORS[i].key;
+            if (colorMins[key] > 0 && counts[key] < colorMins[key]) return false;
+        }
+        return true;
+    }
+
+    function applyHandSimAdjustments(deck, adjustments) {
+        // Work on a copy so the real deck is never mutated. Supports both the
+        // current { added, removed } shape and the legacy delta-array shape.
+        var added = [];
+        var removed = [];
+        if (Array.isArray(adjustments)) {
+            adjustments.forEach(function (adj) {
+                if (!adj) return;
+                var delta = parseInt(adj.delta, 10) || 0;
+                if (delta > 0) {
+                    added.push({ name: adj.name, quantity: delta, card: adj.card });
+                } else if (delta < 0) {
+                    removed.push({ name: adj.name, quantity: -delta, card: adj.card });
+                }
+            });
+        } else if (adjustments) {
+            added = adjustments.added || [];
+            removed = adjustments.removed || [];
+        }
+
+        var cards = ((deck && deck.cards) || []).map(function (card) {
+            return Object.assign({}, card, {
+                tags: Array.isArray(card.tags) ? card.tags.slice() : []
+            });
+        });
+        var byName = {};
+        cards.forEach(function (card) {
+            byName[String(card.name || '').toLowerCase()] = card;
+        });
+
+        removed.forEach(function (adj) {
+            if (!adj) return;
+            var key = String(adj.name || '').toLowerCase();
+            var existing = byName[key];
+            if (!existing) return;
+            var qty = parseInt(adj.quantity, 10) || 0;
+            existing.quantity = Math.max(0,
+                (parseInt(existing.quantity, 10) || 1) - qty);
+        });
+
+        added.forEach(function (adj) {
+            if (!adj) return;
+            var key = String(adj.name || '').toLowerCase();
+            if (!key) return;
+            var qty = parseInt(adj.quantity, 10) || 0;
+            if (qty <= 0) return;
+            var existing = byName[key];
+            if (existing) {
+                existing.quantity = (parseInt(existing.quantity, 10) || 1) + qty;
+            } else if (adj.card) {
+                var card = Object.assign({}, adj.card, {
+                    quantity: qty,
+                    tags: Array.isArray(adj.card.tags) ? adj.card.tags.slice() : []
+                });
+                cards.push(card);
+                byName[key] = card;
+            }
+        });
+
+        return {
+            name: deck && deck.name ? deck.name : '',
+            commander: deck ? deck.commander : null,
+            cards: cards.filter(function (card) {
+                var qty = parseInt(card.quantity, 10);
+                if (isNaN(qty)) qty = 1;
+                return qty > 0;
+            })
+        };
+    }
+
+    function handSimDistribution(counts, simulations, maxValue) {
+        var out = [];
+        for (var i = 0; i <= maxValue; i++) {
+            var n = counts[i] || 0;
+            out.push({
+                value: i,
+                count: n,
+                rate: simulations ? n / simulations : 0
+            });
+        }
+        return out;
+    }
+
+    function handSimSignature(deck) {
+        // Cheap fingerprint used only to flag stale UI results after edits.
+        var parts = [];
+        var cards = (deck && deck.cards) || [];
+        cards.forEach(function (card) {
+            if (!card) return;
+            var tags = Array.isArray(card.tags) ? card.tags.join('|') : String(card.tags || '');
+            var roles = Array.isArray(card.roles) ? card.roles.join('|') : String(card.roles || '');
+            parts.push([
+                card.uuid || card.name || '',
+                parseInt(card.quantity, 10) || 1,
+                tags,
+                card.rolePrimary || '',
+                roles
+            ].join(':'));
+        });
+        parts.sort();
+        return parts.join(';');
+    }
+
+    function powerSimSignature(deck, brief) {
+        // The goldfish depends on the decklist and the declared plan cards.
+        // Include mana/color data because the hand-sim signature does not.
+        var parts = [];
+        (deck && deck.cards || []).forEach(function (card) {
+            if (!card) return;
+            parts.push([
+                card.uuid || card.name || '',
+                parseInt(card.quantity, 10) || 1,
+                card.manaCost || '',
+                parseInt(card.manaValue, 10) || 0,
+                card.colorIdentity || card.colors || '',
+                String(card.types || card.type || '').toLowerCase()
+            ].join(':'));
+        });
+        parts.sort();
+        var commander = deck && deck.commander;
+        var commanderPart = commander ? [
+            'cmdr',
+            commander.uuid || commander.name || '',
+            commander.manaCost || '',
+            parseInt(commander.manaValue, 10) || 0,
+            commander.colorIdentity || commander.colors || ''
+        ].join(':') : '';
+        var planCards = ((brief && brief.plan_cards) || []).map(function (name) {
+            return String(name || '').trim().toLowerCase();
+        }).filter(Boolean).sort().join('|');
+        return parts.join(';') + '|' + commanderPart + '|' + planCards;
+    }
+
+    function simulateHands(deck, options) {
+        options = options || {};
+        var pool = buildHandSimPool(deck, options);
+        if (!pool.length) return { error: 'Add cards to the main deck first.' };
+
+        var simulations = parseInt(options.simulations, 10);
+        if (!(simulations > 0)) simulations = 10000;
+        simulations = Math.min(200000, Math.max(1, simulations));
+
+        var handSize = 7;
+        var minLands = parseInt(options.minLands, 10);
+        if (isNaN(minLands)) minLands = 0;
+        minLands = Math.max(0, Math.min(handSize, minLands));
+        var maxMulligans = parseInt(options.maxMulligans, 10);
+        if (isNaN(maxMulligans)) maxMulligans = 0;
+        maxMulligans = Math.max(0, Math.min(handSize, maxMulligans));
+
+        var freeMulligan = !!options.freeMulligan;
+        var drawFirstTurn = !!options.drawFirstTurn;
+        var colorMinimums = handSimColorMinimums(options);
+        var hasColorMinimums = handSimHasColorMinimums(colorMinimums);
+        if (minLands === 0 && !hasColorMinimums) maxMulligans = 0;
+
+        var seed = options.seed;
+        if (typeof seed === 'string' && seed.trim() !== '') {
+            seed = parseInt(seed, 10);
+        }
+        if (typeof seed !== 'number' || !isFinite(seed)) {
+            seed = Math.floor(Math.random() * 4294967296);
+        }
+        seed = seed >>> 0;
+
+        var rng = handSimRng(seed);
+        var indices = [];
+        for (var i = 0; i < pool.length; i++) indices.push(i);
+
+        var maxHand = handSize + (drawFirstTurn ? 1 : 0);
+        var categoryNames = [];
+        var initialSeen = {};
+        var configuredRoles = Array.isArray(options.defaultRoles) && options.defaultRoles.length
+            ? options.defaultRoles : handSimDefaultRoles();
+        configuredRoles.forEach(function (name) { handSimAddRole(categoryNames, name, initialSeen); });
+        (options.tagRoles || []).forEach(function (name) {
+            handSimAddRole(categoryNames, name, initialSeen);
+        });
+
+        var categories = {};
+        categoryNames.forEach(function (name) {
+            categories[name] = {
+                name: name,
+                deckCount: 0,
+                openingCopies: 0,
+                openingHands: 0,
+                turnCopies: 0,
+                turnHands: 0
+            };
+        });
+
+        var landColorStats = {};
+        HAND_SIM_COLORS.forEach(function (color) {
+            landColorStats[color.key] = {
+                key: color.key,
+                name: color.name,
+                deckCount: 0,
+                openingCopies: 0,
+                openingHands: 0,
+                turnCopies: 0,
+                turnHands: 0
+            };
+        });
+
+        var cardsByKey = {};
+        pool.forEach(function (entry) {
+            entry.roles.forEach(function (role) {
+                if (categories[role]) categories[role].deckCount++;
+            });
+            if (entry.isLand) {
+                entry.landColors.forEach(function (color) {
+                    if (landColorStats[color]) landColorStats[color].deckCount++;
+                });
+            }
+            if (!cardsByKey[entry.key]) {
+                var visibleRoles = entry.roles.filter(function (role) {
+                    return !!categories[role];
+                });
+                cardsByKey[entry.key] = {
+                    key: entry.key,
+                    name: entry.name,
+                    roles: visibleRoles,
+                    category: visibleRoles.length ? visibleRoles[0] : 'Core',
+                    isLand: entry.isLand,
+                    landColors: entry.landColors.slice(),
+                    quantity: 0,
+                    openingHands: 0,
+                    openingCopies: 0,
+                    turnHands: 0,
+                    turnCopies: 0
+                };
+            }
+            cardsByKey[entry.key].quantity++;
+        });
+
+        var openingLandCounts = [];
+        var turnLandCounts = [];
+        var openingHandSizes = [];
+        var mulliganCounts = [];
+        var b;
+        for (b = 0; b <= maxHand; b++) {
+            openingLandCounts.push(0);
+            turnLandCounts.push(0);
+        }
+        for (b = 0; b <= handSize; b++) {
+            openingHandSizes.push(0);
+            mulliganCounts.push(0);
+        }
+
+        var totalMulligans = 0;
+        var mulliganGames = 0;
+        var drawnCount = Math.min(handSize, pool.length);
+
+        for (var sim = 0; sim < simulations; sim++) {
+            // London mulligan: draw a fresh 7, then bottom one card per
+            // mulligan taken. The keep decision is made on the full 7.
+            var hand = handSimTake(pool, indices, 0, handSize, rng);
+            var mulligans = 0;
+            while (mulligans < maxMulligans &&
+                   (minLands > 0 || hasColorMinimums) &&
+                   !handSimMeetsMulligan(hand, minLands, colorMinimums, hasColorMinimums)) {
+                mulligans++;
+                hand = handSimTake(pool, indices, 0, handSize, rng);
+            }
+
+            var bottom = freeMulligan ? Math.max(0, mulligans - 1) : mulligans;
+            if (bottom > 0) {
+                hand = hand.slice(0, Math.max(0, hand.length - bottom));
+            }
+
+            mulliganCounts[mulligans] = (mulliganCounts[mulligans] || 0) + 1;
+            totalMulligans += mulligans;
+            if (mulligans > 0) mulliganGames++;
+
+            var openingLands = handSimLandCount(hand);
+            openingHandSizes[hand.length] = (openingHandSizes[hand.length] || 0) + 1;
+            openingLandCounts[openingLands]++;
+            var openingColorCounts = handSimLandColorCounts(hand);
+            HAND_SIM_COLORS.forEach(function (color) {
+                var count = openingColorCounts[color.key] || 0;
+                landColorStats[color.key].openingCopies += count;
+                if (count > 0) landColorStats[color.key].openingHands++;
+            });
+
+            var catSeen = {};
+            var cardSeen = {};
+            for (var h = 0; h < hand.length; h++) {
+                var entry = hand[h];
+                entry.roles.forEach(function (role) {
+                    var cat = categories[role];
+                    if (!cat) return;
+                    cat.openingCopies++;
+                    if (!catSeen[role]) {
+                        catSeen[role] = true;
+                        cat.openingHands++;
+                    }
+                });
+                cardsByKey[entry.key].openingCopies++;
+                if (!cardSeen[entry.key]) {
+                    cardSeen[entry.key] = true;
+                    cardsByKey[entry.key].openingHands++;
+                }
+            }
+
+            if (drawFirstTurn) {
+                // Draw the top card after mulligans. `drawnCount` skips the
+                // seven cards already seen, so the turn draw cannot duplicate.
+                var turnHand = hand.concat(handSimTake(pool, indices, drawnCount, 1, rng));
+                turnLandCounts[handSimLandCount(turnHand)]++;
+                var turnColorCounts = handSimLandColorCounts(turnHand);
+                HAND_SIM_COLORS.forEach(function (color) {
+                    var count = turnColorCounts[color.key] || 0;
+                    landColorStats[color.key].turnCopies += count;
+                    if (count > 0) landColorStats[color.key].turnHands++;
+                });
+
+                var turnCatSeen = {};
+                var turnCardSeen = {};
+                for (var t = 0; t < turnHand.length; t++) {
+                    var turnEntry = turnHand[t];
+                    turnEntry.roles.forEach(function (role) {
+                        var turnCat = categories[role];
+                        if (!turnCat) return;
+                        turnCat.turnCopies++;
+                        if (!turnCatSeen[role]) {
+                            turnCatSeen[role] = true;
+                            turnCat.turnHands++;
+                        }
+                    });
+                    cardsByKey[turnEntry.key].turnCopies++;
+                    if (!turnCardSeen[turnEntry.key]) {
+                        turnCardSeen[turnEntry.key] = true;
+                        cardsByKey[turnEntry.key].turnHands++;
+                    }
+                }
+            }
+        }
+
+        var openingHandTotal = 0;
+        var openingLandTotal = 0;
+        var turnLandTotal = 0;
+        for (b = 0; b <= handSize; b++) {
+            openingHandTotal += b * (openingHandSizes[b] || 0);
+        }
+        for (b = 0; b <= maxHand; b++) {
+            openingLandTotal += b * (openingLandCounts[b] || 0);
+            turnLandTotal += b * (turnLandCounts[b] || 0);
+        }
+
+        function summarizeCategory(cat) {
+            return {
+                name: cat.name,
+                deckCount: cat.deckCount,
+                deckRate: pool.length ? cat.deckCount / pool.length : 0,
+                opening: {
+                    average: simulations ? cat.openingCopies / simulations : 0,
+                    atLeastOneRate: simulations ? cat.openingHands / simulations : 0
+                },
+                turn: drawFirstTurn ? {
+                    average: simulations ? cat.turnCopies / simulations : 0,
+                    atLeastOneRate: simulations ? cat.turnHands / simulations : 0
+                } : null
+            };
+        }
+
+        function summarizeColor(stat) {
+            return {
+                key: stat.key,
+                name: stat.name,
+                deckCount: stat.deckCount,
+                opening: {
+                    average: simulations ? stat.openingCopies / simulations : 0,
+                    atLeastOneRate: simulations ? stat.openingHands / simulations : 0
+                },
+                turn: drawFirstTurn ? {
+                    average: simulations ? stat.turnCopies / simulations : 0,
+                    atLeastOneRate: simulations ? stat.turnHands / simulations : 0
+                } : null
+            };
+        }
+
+        var cardList = Object.keys(cardsByKey).map(function (key) {
+            var c = cardsByKey[key];
+            return {
+                key: c.key,
+                name: c.name,
+                roles: c.roles.slice(),
+                category: c.category,
+                isLand: c.isLand,
+                landColors: c.landColors.slice(),
+                quantity: c.quantity,
+                opening: {
+                    inclusionRate: simulations ? c.openingHands / simulations : 0,
+                    averageCopies: simulations ? c.openingCopies / simulations : 0
+                },
+                turn: drawFirstTurn ? {
+                    inclusionRate: simulations ? c.turnHands / simulations : 0,
+                    averageCopies: simulations ? c.turnCopies / simulations : 0
+                } : null
+            };
+        }).filter(function (card) {
+            // Singleton non-land cards all share essentially the same opening
+            // odds, so the frequency table is limited to lands.
+            return card.isLand;
+        });
+        cardList.sort(function (a, c) {
+            var ar = drawFirstTurn ? a.turn.inclusionRate : a.opening.inclusionRate;
+            var cr = drawFirstTurn ? c.turn.inclusionRate : c.opening.inclusionRate;
+            if (cr !== ar) return cr - ar;
+            return String(a.name).localeCompare(String(c.name));
+        });
+
+        return {
+            simulations: simulations,
+            seed: seed,
+            poolSize: pool.length,
+            handSize: handSize,
+            drawFirstTurn: drawFirstTurn,
+            mulligan: {
+                minLands: minLands,
+                maxMulligans: maxMulligans,
+                freeMulligan: freeMulligan,
+                rate: simulations ? mulliganGames / simulations : 0,
+                average: simulations ? totalMulligans / simulations : 0,
+                distribution: handSimDistribution(mulliganCounts, simulations, handSize)
+            },
+            opening: {
+                averageHandSize: simulations ? openingHandTotal / simulations : 0,
+                handSizes: handSimDistribution(openingHandSizes, simulations, handSize),
+                averageLands: simulations ? openingLandTotal / simulations : 0,
+                lands: handSimDistribution(openingLandCounts, simulations, maxHand),
+                categories: categoryNames.map(function (name) {
+                    return summarizeCategory(categories[name]);
+                })
+            },
+            turn: drawFirstTurn ? {
+                averageLands: simulations ? turnLandTotal / simulations : 0,
+                lands: handSimDistribution(turnLandCounts, simulations, maxHand),
+                categories: categoryNames.map(function (name) {
+                    return summarizeCategory(categories[name]);
+                })
+            } : null,
+            landColors: {
+                minimums: colorMinimums,
+                colors: HAND_SIM_COLORS.map(function (color) {
+                    return summarizeColor(landColorStats[color.key]);
+                })
+            },
+            cards: cardList
+        };
+    }
+
+    /* ─── Turn Goldfish ─── */
+    // The opening-hand simulator answers "what am I likely to draw?". This
+    // answers "when does the mana work?" It is deliberately a *mana* model:
+    // it plays lands, tracks colors and tapped lands, and asks whether the
+    // commander or a declared plan card could be cast. It does not model
+    // opponents, interaction, or the value of the spells, so every result is
+    // an optimistic bound, not a prediction.
+
+    function turnSimParseCost(manaCost) {
+        var pips = { W: 0, U: 0, B: 0, R: 0, G: 0 };
+        var hybrid = [];
+        var generic = 0;
+        var symbols = String(manaCost || '').match(/\{[^}]+\}/g) || [];
+        symbols.forEach(function (raw) {
+            var symbol = raw.slice(1, -1).toUpperCase();
+            if (/^\d+$/.test(symbol)) {
+                generic += parseInt(symbol, 10) || 0;
+                return;
+            }
+            if (symbol === 'X' || symbol === 'Y' || symbol === 'Z') return;
+            if (symbol.indexOf('/') !== -1) {
+                var parts = symbol.split('/');
+                var colors = parts.filter(function (part) {
+                    return 'WUBRG'.indexOf(part) !== -1;
+                });
+                if (colors.length === 2) {
+                    hybrid.push([colors[0], colors[1]]);
+                } else if (colors.length === 1) {
+                    pips[colors[0]]++;
+                } else {
+                    generic += 1;
+                }
+                return;
+            }
+            if ('WUBRG'.indexOf(symbol) !== -1) {
+                pips[symbol]++;
+                return;
+            }
+            generic += 1;
+        });
+        return { pips: pips, hybrid: hybrid, generic: generic };
+    }
+
+    function turnSimEntersTapped(card) {
+        var text = String((card && card.text) || '');
+        return /enters (?:the battlefield )?tapped/i.test(text);
+    }
+
+    function turnSimBuildPool(deck, options) {
+        options = options || {};
+        var commanderColors = handSimDeckColors(deck);
+        var pool = [];
+        function entryFor(card, isCommander) {
+            var isLand = classifyCard(card) === 'Lands';
+            var parsed = turnSimParseCost(card.manaCost || '');
+            var mv = parseInt(card.manaValue, 10);
+            if (isNaN(mv)) {
+                mv = parsed.generic;
+                Object.keys(parsed.pips).forEach(function (color) {
+                    mv += parsed.pips[color];
+                });
+                mv += parsed.hybrid.length;
+            }
+            return {
+                key: card.uuid || card.name || ('card-' + pool.length),
+                name: card.name || '',
+                roles: handSimCardRoles(card, {}),
+                isLand: isLand,
+                colors: isLand ? handSimLandColors(card, commanderColors) : [],
+                entersTapped: isLand ? turnSimEntersTapped(card) : false,
+                pips: parsed.pips,
+                hybrid: parsed.hybrid,
+                generic: parsed.generic,
+                mv: mv,
+                isCommander: !!isCommander
+            };
+        }
+        (deck.cards || []).forEach(function (card) {
+            if (!card) return;
+            var qty = Math.max(1, parseInt(card.quantity, 10) || 1);
+            var entry = entryFor(card, false);
+            for (var i = 0; i < qty; i++) pool.push(entry);
+        });
+        var commander = null;
+        if (options.includeCommander !== false && deck.commander) {
+            commander = entryFor(deck.commander, true);
+        }
+        return { pool: pool, commander: commander };
+    }
+
+    function turnSimCanPay(entry, usableLands) {
+        if (!entry) return false;
+        if (usableLands.length < entry.mv) return false;
+        var sources = { W: 0, U: 0, B: 0, R: 0, G: 0, any: 0 };
+        usableLands.forEach(function (land) {
+            var colors = land.colors || [];
+            if (colors.length >= 5) {
+                sources.any++;
+                return;
+            }
+            colors.forEach(function (color) {
+                if (sources[color] !== undefined) sources[color]++;
+            });
+        });
+        var ok = true;
+        Object.keys(entry.pips).forEach(function (color) {
+            if (entry.pips[color] > 0 && sources[color] + sources.any < entry.pips[color]) {
+                ok = false;
+            }
+        });
+        (entry.hybrid || []).forEach(function (pair) {
+            if (sources[pair[0]] + sources[pair[1]] + sources.any < 1) {
+                ok = false;
+            }
+        });
+        return ok;
+    }
+
+    function turnSimChooseLand(hand, lands) {
+        var existing = {};
+        lands.forEach(function (land) {
+            (land.colors || []).forEach(function (color) { existing[color] = true; });
+        });
+        var best = -1;
+        var bestScore = -1;
+        for (var i = 0; i < hand.length; i++) {
+            var land = hand[i];
+            if (!land.isLand) continue;
+            var score = land.entersTapped ? 0 : 2;
+            (land.colors || []).forEach(function (color) {
+                if (!existing[color]) score += 1;
+            });
+            if (score > bestScore) {
+                bestScore = score;
+                best = i;
+            }
+        }
+        return best;
+    }
+
+    function turnSimMedian(values) {
+        var sorted = values.slice().sort(function (a, b) { return a - b; });
+        if (!sorted.length) return null;
+        var mid = Math.floor(sorted.length / 2);
+        if (sorted.length % 2) return sorted[mid];
+        return (sorted[mid - 1] + sorted[mid]) / 2;
+    }
+
+    function turnSimZeroes(size) {
+        var out = [];
+        for (var i = 0; i <= size; i++) out.push(0);
+        return out;
+    }
+
+    function simulateTurns(deck, options) {
+        options = options || {};
+        var built = turnSimBuildPool(deck, options);
+        var pool = built.pool;
+        var commander = built.commander;
+        if (!pool.length) return { error: 'Add cards to the main deck first.' };
+
+        var simulations = parseInt(options.simulations, 10);
+        if (!(simulations > 0)) simulations = 2000;
+        simulations = Math.min(50000, Math.max(1, simulations));
+
+        var turns = parseInt(options.turns, 10);
+        if (!(turns > 0)) turns = 8;
+        turns = Math.min(15, Math.max(1, turns));
+
+        var handSize = 7;
+        var minLands = parseInt(options.minLands, 10);
+        if (isNaN(minLands)) minLands = 2;
+        minLands = Math.max(0, Math.min(handSize, minLands));
+        var maxMulligans = parseInt(options.maxMulligans, 10);
+        if (isNaN(maxMulligans)) maxMulligans = 1;
+        maxMulligans = Math.max(0, Math.min(handSize, maxMulligans));
+        var freeMulligan = options.freeMulligan !== false;
+        var drawFirstTurn = options.drawFirstTurn !== false;
+
+        var seed = options.seed;
+        if (typeof seed === 'string' && seed.trim() !== '') seed = parseInt(seed, 10);
+        if (typeof seed !== 'number' || !isFinite(seed)) {
+            seed = Math.floor(Math.random() * 4294967296);
+        }
+        seed = seed >>> 0;
+        var rng = handSimRng(seed);
+
+        var planNames = {};
+        var planCardList = [];
+        (options.planCards || []).forEach(function (name) {
+            var trimmed = String(name || '').trim();
+            var key = trimmed.toLowerCase();
+            if (key && !planNames[key]) {
+                planNames[key] = true;
+                planCardList.push(trimmed);
+            }
+        });
+        var planCardCount = planCardList.length;
+
+        var indices = [];
+        for (var i = 0; i < pool.length; i++) indices.push(i);
+
+        var landDrops = turnSimZeroes(turns);
+        var manaTotals = turnSimZeroes(turns);
+        var manaAtLeast = turnSimZeroes(turns);
+        var commanderCasts = turnSimZeroes(turns);
+        var planOnline = turnSimZeroes(turns);
+        var colorSources = {};
+        HAND_SIM_COLORS.forEach(function (color) {
+            colorSources[color.key] = turnSimZeroes(turns);
+        });
+
+        var totalMulligans = 0;
+        var mulliganGames = 0;
+        var commanderTurns = [];
+        var planTurns = [];
+        var screwGames = 0;
+        var commanderScrewGames = 0;
+        var fastStarts = 0;
+        var commanderSeen = 0;
+
+        for (var sim = 0; sim < simulations; sim++) {
+            var hand = handSimTake(pool, indices, 0, handSize, rng);
+            var mulligans = 0;
+            while (mulligans < maxMulligans &&
+                   minLands > 0 &&
+                   handSimLandCount(hand) < minLands) {
+                mulligans++;
+                hand = handSimTake(pool, indices, 0, handSize, rng);
+            }
+            var bottom = freeMulligan ? Math.max(0, mulligans - 1) : mulligans;
+            if (bottom > 0) hand = hand.slice(0, Math.max(0, hand.length - bottom));
+            totalMulligans += mulligans;
+            if (mulligans > 0) mulliganGames++;
+
+            var libraryPos = handSize;
+            if (drawFirstTurn) {
+                hand = hand.concat(handSimTake(pool, indices, libraryPos, 1, rng));
+                libraryPos++;
+            }
+
+            var lands = [];
+            var commanderTurn = 0;
+            var planTurn = 0;
+            var screwed = false;
+            var commanderScrewed = false;
+            if (commander) commanderSeen++;
+
+            for (var turn = 1; turn <= turns; turn++) {
+                if (turn > 1) {
+                    hand = hand.concat(handSimTake(pool, indices, libraryPos, 1, rng));
+                    libraryPos++;
+                }
+
+                var landIndex = turnSimChooseLand(hand, lands);
+                if (landIndex >= 0) {
+                    var land = hand.splice(landIndex, 1)[0];
+                    land.playedTurn = turn;
+                    lands.push(land);
+                    landDrops[turn]++;
+                }
+
+                var usable = [];
+                var untapped = 0;
+                lands.forEach(function (played) {
+                    if (!played.entersTapped || played.playedTurn < turn) {
+                        usable.push(played);
+                        untapped++;
+                    }
+                });
+                manaTotals[turn] += untapped;
+                if (untapped >= turn) manaAtLeast[turn]++;
+
+                var turnSources = { W: 0, U: 0, B: 0, R: 0, G: 0 };
+                usable.forEach(function (played) {
+                    var colors = played.colors || [];
+                    if (colors.length >= 5) {
+                        turnSources.W++; turnSources.U++; turnSources.B++;
+                        turnSources.R++; turnSources.G++;
+                        return;
+                    }
+                    colors.forEach(function (color) {
+                        if (turnSources[color] !== undefined) turnSources[color]++;
+                    });
+                });
+                HAND_SIM_COLORS.forEach(function (color) {
+                    if (turnSources[color.key] > 0) colorSources[color.key][turn]++;
+                });
+
+                if (commander && commanderTurn === 0 && untapped >= commander.mv) {
+                    if (turnSimCanPay(commander, usable)) {
+                        commanderTurn = turn;
+                        commanderCasts[turn]++;
+                    } else {
+                        commanderScrewed = true;
+                    }
+                }
+
+                if (planTurn === 0) {
+                    var foundPlan = false;
+                    if (planCardCount) {
+                        for (var p = 0; p < hand.length && !foundPlan; p++) {
+                            var card = hand[p];
+                            if (planNames[String(card.name).toLowerCase()] &&
+                                untapped >= card.mv && turnSimCanPay(card, usable)) {
+                                foundPlan = true;
+                            }
+                        }
+                        if (!foundPlan && commander && planNames[String(commander.name).toLowerCase()] &&
+                            untapped >= commander.mv && turnSimCanPay(commander, usable)) {
+                            foundPlan = true;
+                        }
+                    } else {
+                        for (var q = 0; q < hand.length && !foundPlan; q++) {
+                            var candidate = hand[q];
+                            if (candidate.roles.indexOf('Win Condition') !== -1 &&
+                                untapped >= candidate.mv && turnSimCanPay(candidate, usable)) {
+                                foundPlan = true;
+                            }
+                        }
+                        if (!foundPlan && commander &&
+                            commander.roles.indexOf('Win Condition') !== -1 &&
+                            untapped >= commander.mv && turnSimCanPay(commander, usable)) {
+                            foundPlan = true;
+                        }
+                    }
+                    if (foundPlan) {
+                        planTurn = turn;
+                        planOnline[turn]++;
+                    }
+                }
+
+                for (var s = 0; s < hand.length; s++) {
+                    var spell = hand[s];
+                    if (spell.isLand || spell.mv > turn + 1) continue;
+                    if (untapped >= spell.mv && !turnSimCanPay(spell, usable)) {
+                        screwed = true;
+                    }
+                }
+
+                if (turn === 3 && untapped >= 3) fastStarts++;
+            }
+
+            if (commanderTurn) commanderTurns.push(commanderTurn);
+            if (planTurn) planTurns.push(planTurn);
+            if (screwed) screwGames++;
+            if (commanderScrewed) commanderScrewGames++;
+        }
+
+        function rate(count) {
+            return simulations ? count / simulations : 0;
+        }
+
+        var mana = [];
+        var colors = {};
+        for (var t = 1; t <= turns; t++) {
+            mana.push({
+                turn: t,
+                pLandDrop: rate(landDrops[t]),
+                avgMana: simulations ? manaTotals[t] / simulations : 0,
+                pManaAtLeast: rate(manaAtLeast[t])
+            });
+        }
+        HAND_SIM_COLORS.forEach(function (color) {
+            colors[color.key] = [];
+            for (var ct = 1; ct <= turns; ct++) {
+                colors[color.key].push(rate(colorSources[color.key][ct]));
+            }
+        });
+
+        function cumulative(byTurn, turn) {
+            var total = 0;
+            for (var i = 1; i <= turn; i++) total += byTurn[i];
+            return rate(total);
+        }
+
+        var commanderSummary = null;
+        if (commander) {
+            var pCastableBy = [];
+            for (var c = 1; c <= turns; c++) pCastableBy.push(cumulative(commanderCasts, c));
+            commanderSummary = {
+                name: commander.name,
+                mv: commander.mv,
+                pips: commander.pips,
+                hybrid: commander.hybrid,
+                pCastableBy: pCastableBy,
+                pCastableBy4: cumulative(commanderCasts, Math.min(4, turns)),
+                castRate: rate(commanderTurns.length),
+                medianTurn: turnSimMedian(commanderTurns),
+                colorScrewRate: rate(commanderScrewGames)
+            };
+        }
+
+        var planSummary = null;
+        if (planCardCount || commander) {
+            var pOnlineBy = [];
+            for (var o = 1; o <= turns; o++) pOnlineBy.push(cumulative(planOnline, o));
+            planSummary = {
+                cards: planCardList,
+                pOnlineBy: pOnlineBy,
+                pOnlineBy6: cumulative(planOnline, Math.min(6, turns)),
+                onlineRate: rate(planTurns.length),
+                medianTurn: turnSimMedian(planTurns)
+            };
+        }
+
+        return {
+            simulations: simulations,
+            seed: seed,
+            turns: turns,
+            handSize: handSize,
+            poolSize: pool.length,
+            drawFirstTurn: drawFirstTurn,
+            includeCommander: !!commander,
+            mulligan: {
+                minLands: minLands,
+                maxMulligans: maxMulligans,
+                freeMulligan: freeMulligan,
+                rate: rate(mulliganGames),
+                average: simulations ? totalMulligans / simulations : 0
+            },
+            mana: mana,
+            colors: colors,
+            commander: commanderSummary,
+            plan: planSummary,
+            metrics: {
+                keepRate: 1 - rate(mulliganGames),
+                colorScrewRate: rate(screwGames),
+                commanderColorScrewRate: rate(commanderScrewGames),
+                pFastStart: rate(fastStarts),
+                pOnCurveBy: (function () {
+                    var out = [];
+                    for (var i = 1; i <= turns; i++) out.push(rate(manaAtLeast[i]));
+                    return out;
+                }())
+            },
+            note: (
+                'Mana-only goldfish: it ignores interaction and other spends, ' +
+                'so cast turns are an optimistic bound, not a prediction.'
+            )
+        };
+    }
+
     /* ─── Deck Data Model ─── */
     function isUnsafeSectionName(name) {
         /* These keys trip JavaScript's prototype setters instead of creating an
@@ -244,6 +1377,7 @@
         this.reviewNotes = '';    // Deck Doctor brief / Rule 0 notes
         this.reviewNotesUpdatedAt = ''; // Written by Deck Doctor only
         this.deckBrief = null;    // Structured Deck Doctor brief (owned by Deck Doctor)
+        this.goldfish = null;     // Latest goldfish run for this deck (replaced, not versioned)
         this.pricingStore = null; // Per-deck pricing override (null = use global)
         this.pricingSections = {}; // Section include toggles for cost { "main": true, "Sideboard": false, ... }
         this._savedName = null;   // Last name successfully persisted (rename tracking)
@@ -577,6 +1711,7 @@
         this.reviewNotes = '';
         this.reviewNotesUpdatedAt = '';
         this.deckBrief = null;
+        this.goldfish = null;
         this.pricingStore = null;
         this.pricingSections = {};
         this._savedName = null;
@@ -592,6 +1727,7 @@
         this.evalData = null;
         this.sections = Object.create(null);
         this.overflowSection = DEFAULT_OVERFLOW_SECTION;
+        this.goldfish = null;
     };
 
     Deck.prototype.getCommanderCI = function () {
@@ -991,6 +2127,7 @@
         this.reviewNotes = data.reviewNotes || '';
         this.reviewNotesUpdatedAt = data.reviewNotesUpdatedAt || '';
         this.deckBrief = data.deckBrief || null;
+        this.goldfish = data.goldfish || null;
         this.pricingStore = data.pricingStore || null;
         this.pricingSections = data.pricingSections || {};
         this.overflowSection = data.overflowSection || DEFAULT_OVERFLOW_SECTION;
@@ -1150,6 +2287,10 @@
             deck._savedName = deck.name;
             deck._serverHash = data.hash || null;
             needsSave = false;
+            handSimAddedCards = [];
+            handSimRemovedCards = [];
+            handSimTagSelection = {};
+            resetHandSimResults();
             renderAll();
             updateSaveStatus('saved', 'Reloaded');
         } else {
@@ -1206,6 +2347,12 @@
     var similarTotalPages = 0;
     var similarCardUrl = null;  // base URL for similar pagination
     var deckAnalysis = null;
+    var deckPowerProfile = null;
+    var deckPowerSim = null;
+    var powerRunInProgress = false;
+    var powerBriefSaveTimer = null;
+    var powerBriefSaving = false;
+    var powerBriefPending = false;
     var analysisTimer = null;
     var analysisRequestId = 0;
 
@@ -1457,6 +2604,698 @@
             hideTagHoverPreview();
         });
         window.addEventListener('scroll', hideTagHoverPreview, true);
+    }
+
+    /* ── Power Profile ── */
+    var POWER_WIN_PLANS = [
+        ['combat', 'Combat'], ['commander_damage', 'Commander damage'],
+        ['combo', 'Combo'], ['drain', 'Drain'], ['mill', 'Mill'],
+        ['alt_win', 'Alternate win'], ['other', 'Other']
+    ];
+    var POWER_COMMANDER_ROLES = [
+        ['engine', 'Engine / repeatable value'],
+        ['enabler', 'Enabler / synergy payoff'],
+        ['combo', 'Combo piece'],
+        ['wincon', 'Win condition'],
+        ['support', 'Support / utility'],
+        ['none', 'Not central to the plan']
+    ];
+    var POWER_FIELD_WHY = {
+        win_plans: 'The speed axis needs to know what "online" means for this deck.',
+        commander_role: 'Resilience cannot tell whether losing the commander is fatal without this.',
+        archetype: 'Labels the deck for cohort comparison; current baselines are bracket-level placeholders.',
+        plan_cards: 'List the engine/payoff cards that make the plan work, not only the final finishers.'
+    };
+    var POWER_REQUIRED = { win_plans: true, commander_role: true, archetype: true };
+
+    function ensureBrief() {
+        if (!deck.deckBrief || typeof deck.deckBrief !== 'object') {
+            deck.deckBrief = {
+                version: 1,
+                archetype: '',
+                themes: [],
+                win_plans: [],
+                commander_role: '',
+                plan_cards: [],
+                constraints: {},
+                must_keep: [],
+                avoid: [],
+                notes: deck.reviewNotes || ''
+            };
+        }
+        return deck.deckBrief;
+    }
+
+    function goldfishSignatureMatches(saved, current) {
+        if (!saved || !current) return false;
+        if (saved === current) return true;
+        // Older signatures appended the commander role. The role changes the
+        // profile interpretation, not the simulation, so accept that suffix.
+        return saved.indexOf(current + '|') === 0;
+    }
+
+    function goldfishIsFresh() {
+        return !!(deck.goldfish && deck.goldfish.result &&
+            goldfishSignatureMatches(
+                deck.goldfish.signature,
+                powerSimSignature(deck, ensureBrief())
+            ));
+    }
+
+    function powerIntentStatusMap() {
+        var map = {};
+        var intent = deckPowerProfile && deckPowerProfile.intent;
+        (intent && intent.fields || []).forEach(function (field) {
+            map[field.key] = field;
+        });
+        return map;
+    }
+
+    function powerIntentHasValue(brief, key) {
+        if (key === 'win_plans') return (brief.win_plans || []).length > 0;
+        if (key === 'plan_cards') return (brief.plan_cards || []).length > 0;
+        return !!String(brief[key] || '').trim();
+    }
+
+    function powerIntentHtml() {
+        var brief = ensureBrief();
+        var status = powerIntentStatusMap();
+        function hasValue(key) {
+            return powerIntentHasValue(brief, key);
+        }
+        function fieldClass(key) {
+            var field = status[key];
+            if (field) {
+                if (field.status === 'missing') return ' missing';
+                if (field.status === 'ok') return ' ok';
+                return '';
+            }
+            if (POWER_REQUIRED[key]) return hasValue(key) ? ' ok' : ' missing';
+            return '';
+        }
+        function why(key) {
+            return (status[key] && status[key].why) || POWER_FIELD_WHY[key] || '';
+        }
+        function required(key) {
+            var isRequired = status[key] ? status[key].required : !!POWER_REQUIRED[key];
+            return isRequired ? '<span class="power-field-req">required</span>' : '';
+        }
+        var plans = Array.isArray(brief.win_plans) ? brief.win_plans : [];
+        var planHtml = POWER_WIN_PLANS.map(function (plan) {
+            return '<label><input type="checkbox" data-power-plan="' + plan[0] + '"' +
+                (plans.indexOf(plan[0]) !== -1 ? ' checked' : '') + '> ' + plan[1] + '</label>';
+        }).join('');
+        var roleOptions = '<option value="">Choose…</option>' +
+            POWER_COMMANDER_ROLES.map(function (role) {
+                return '<option value="' + role[0] + '"' +
+                    (brief.commander_role === role[0] ? ' selected' : '') + '>' +
+                    role[1] + '</option>';
+            }).join('');
+
+        return '' +
+            '<div class="power-field' + fieldClass('archetype') + '" data-power-key="archetype">' +
+                '<div class="power-field-label"><span>Archetype</span>' + required('archetype') + '</div>' +
+                '<input type="text" id="power-archetype" maxlength="80" ' +
+                    'placeholder="e.g. aristocrats, control, combo" value="' +
+                    escapeAttr(brief.archetype || '') + '">' +
+                '<p class="power-why">' + escapeHtml(why('archetype')) + '</p>' +
+            '</div>' +
+            '<div class="power-field' + fieldClass('win_plans') + '" data-power-key="win_plans">' +
+                '<div class="power-field-label"><span>Win plan</span>' + required('win_plans') + '</div>' +
+                '<div class="power-plans">' + planHtml + '</div>' +
+                '<p class="power-why">' + escapeHtml(why('win_plans')) + '</p>' +
+            '</div>' +
+            '<div class="power-field' + fieldClass('commander_role') + '" data-power-key="commander_role">' +
+                '<div class="power-field-label"><span>Commander role</span>' + required('commander_role') + '</div>' +
+                '<select id="power-commander-role">' + roleOptions + '</select>' +
+                '<p class="power-why">' + escapeHtml(why('commander_role')) + '</p>' +
+            '</div>' +
+            '<div class="power-field' + fieldClass('plan_cards') + '" data-power-key="plan_cards">' +
+                '<div class="power-field-label"><span>Key plan cards</span>' + required('plan_cards') + '</div>' +
+                '<ul id="power-plan-list" class="power-plan-list"></ul>' +
+                '<div class="power-plan-input-wrap">' +
+                    '<input type="text" id="power-plan-cards" maxlength="120" ' +
+                        'placeholder="Search for a card…" autocomplete="off">' +
+                    '<ul id="power-plan-autocomplete" class="autocomplete-list" hidden></ul>' +
+                '</div>' +
+                '<p class="power-why">' + escapeHtml(why('plan_cards')) + '</p>' +
+            '</div>';
+    }
+
+    function powerPlanListHtml(cards) {
+        if (!cards.length) {
+            return '<li class="power-plan-empty">No key cards added yet.</li>';
+        }
+        return cards.map(function (name) {
+            return '<li class="power-plan-chip">' +
+                '<span>' + escapeHtml(name) + '</span>' +
+                '<button type="button" class="power-plan-remove" ' +
+                    'data-power-remove-card="' + escapeAttr(name) + '" ' +
+                    'title="Remove ' + escapeAttr(name) + '">×</button>' +
+            '</li>';
+        }).join('');
+    }
+
+    function renderPowerPlanList() {
+        var list = $('#power-plan-list');
+        if (!list) return;
+        list.innerHTML = powerPlanListHtml(ensureBrief().plan_cards || []);
+    }
+
+    function powerPlanAdd(cards, name) {
+        var trimmed = String(name || '').trim();
+        if (!trimmed) return cards.slice();
+        var exists = false;
+        cards.forEach(function (card) {
+            if (String(card).toLowerCase() === trimmed.toLowerCase()) exists = true;
+        });
+        return exists ? cards.slice() : cards.concat([trimmed]);
+    }
+
+    function addPowerPlanCard(name) {
+        var brief = ensureBrief();
+        var current = brief.plan_cards || [];
+        var next = powerPlanAdd(current, name);
+        if (next.length === current.length) return false;
+        brief.plan_cards = next;
+        renderPowerPlanList();
+        updatePowerIntentStatus();
+        scheduleDeckAnalysis();
+        schedulePowerBriefSave();
+        return true;
+    }
+
+    function removePowerPlanCard(name) {
+        var brief = ensureBrief();
+        var target = String(name || '').toLowerCase();
+        brief.plan_cards = (brief.plan_cards || []).filter(function (card) {
+            return String(card).toLowerCase() !== target;
+        });
+        renderPowerPlanList();
+        updatePowerIntentStatus();
+        scheduleDeckAnalysis();
+        schedulePowerBriefSave();
+    }
+
+    function initPowerPlanPicker() {
+        var input = $('#power-plan-cards');
+        var chips = $('#power-plan-list');
+        if (!input) return;
+        renderPowerPlanList();
+        initToolAutocomplete('power-plan-cards', 'power-plan-autocomplete', {
+            onSelect: function (card) {
+                addPowerPlanCard(card.name);
+                input.value = '';
+                input.focus();
+            }
+        });
+        input.addEventListener('keydown', function (e) {
+            if (e.key !== 'Enter') return;
+            // Let the autocomplete's own Enter handler select first; only add
+            // free text when the input still has a value after that.
+            setTimeout(function () {
+                var text = input.value.trim();
+                if (text) {
+                    addPowerPlanCard(text);
+                    input.value = '';
+                }
+            }, 0);
+        });
+        if (chips) {
+            chips.addEventListener('click', function (e) {
+                var button = e.target && e.target.closest
+                    ? e.target.closest('[data-power-remove-card]') : null;
+                if (!button) return;
+                removePowerPlanCard(button.getAttribute('data-power-remove-card'));
+            });
+        }
+    }
+
+    function renderPowerIntent(force) {
+        var panel = $('#power-intent');
+        if (!panel) return;
+        if (!force && panel.getAttribute('data-rendered') === '1') return;
+        panel.innerHTML = powerIntentHtml();
+        panel.setAttribute('data-rendered', '1');
+        initPowerPlanPicker();
+    }
+
+    function readPowerIntent() {
+        var brief = ensureBrief();
+        var archetype = $('#power-archetype');
+        if (archetype) brief.archetype = archetype.value.trim();
+        var role = $('#power-commander-role');
+        if (role) brief.commander_role = role.value;
+        var plans = [];
+        $$('#power-intent input[data-power-plan]').forEach(function (input) {
+            if (input.checked) plans.push(input.getAttribute('data-power-plan'));
+        });
+        brief.win_plans = plans;
+        brief.version = 1;
+        return brief;
+    }
+
+    function updatePowerIntentStatus() {
+        var status = powerIntentStatusMap();
+        var brief = ensureBrief();
+        $$('#power-intent .power-field').forEach(function (field) {
+            var key = field.getAttribute('data-power-key');
+            var info = status[key];
+            field.classList.remove('missing', 'ok');
+            if (info) {
+                if (info.status === 'missing') field.classList.add('missing');
+                else if (info.status === 'ok') field.classList.add('ok');
+                return;
+            }
+            if (POWER_REQUIRED[key]) {
+                field.classList.add(powerIntentHasValue(brief, key) ? 'ok' : 'missing');
+            }
+        });
+        var readiness = $('#power-readiness');
+        if (!readiness) return;
+        var intent = deckPowerProfile && deckPowerProfile.intent;
+        if (!intent) {
+            var answered = 0;
+            var missingRequired = [];
+            if (powerIntentHasValue(brief, 'win_plans')) answered++;
+            else missingRequired.push('win plan');
+            if (powerIntentHasValue(brief, 'commander_role')) answered++;
+            else missingRequired.push('commander role');
+            if (powerIntentHasValue(brief, 'archetype')) answered++;
+            else missingRequired.push('archetype');
+            var readinessText = 'Intent ' + answered + ' / 3 required fields answered.';
+            if (missingRequired.length) {
+                readinessText += ' Missing: ' + missingRequired.join(', ') +
+                    '. Dependent axes stay blank until answered.';
+            } else {
+                readinessText += ' Intent complete. Add cards to build the profile.';
+            }
+            readiness.textContent = readinessText;
+            return;
+        }
+        var missing = (intent.missing || []).map(function (key) {
+            var field = status[key];
+            return field ? field.label : key;
+        });
+        var text = 'Intent ' + intent.requiredAnswered + ' / ' + intent.requiredTotal + ' required fields answered.';
+        if (missing.length) {
+            text += ' Missing: ' + missing.join(', ') + '. Dependent axes stay blank until answered.';
+        } else {
+            text += ' Intent complete.';
+        }
+        var profile = deckPowerProfile;
+        if (profile && profile.readiness) {
+            text += profile.readiness.simulationRan
+                ? ' Goldfish included.'
+                : ' Goldfish not run yet; speed is unmeasured.';
+        }
+        readiness.textContent = text;
+    }
+
+    function powerFormatValue(value) {
+        if (value === null || value === undefined) return '—';
+        return Math.round(value * 100) + '%';
+    }
+
+    function powerSourceBadge(axis) {
+        var source = axis.source || axis.status || 'measured';
+        var label = source === 'needs_input' ? 'needs input'
+            : source === 'needs_sim' ? 'needs goldfish'
+            : source;
+        return '<span class="power-source ' + escapeAttr(source) + '">' + escapeHtml(label) + '</span>';
+    }
+
+    function powerRadarSvg(axes) {
+        var size = 280;
+        var cx = size / 2;
+        var cy = size / 2;
+        var radius = 96;
+        var count = axes.length || 1;
+        function point(index, value) {
+            var angle = -Math.PI / 2 + index * (2 * Math.PI / count);
+            return [
+                cx + Math.cos(angle) * radius * value,
+                cy + Math.sin(angle) * radius * value
+            ];
+        }
+        function polygon(getValue, color, dashed) {
+            var points = [];
+            axes.forEach(function (axis, index) {
+                var value = getValue(axis);
+                var p = point(index, value === null || value === undefined ? 0 : value);
+                points.push(p[0].toFixed(1) + ',' + p[1].toFixed(1));
+            });
+            return '<polygon points="' + points.join(' ') + '" fill="' + color +
+                '" fill-opacity="0.18" stroke="' + color + '" stroke-width="1.5"' +
+                (dashed ? ' stroke-dasharray="4 3"' : '') + '/>';
+        }
+        var rings = '';
+        [0.25, 0.5, 0.75, 1].forEach(function (value) {
+            var points = [];
+            for (var i = 0; i < count; i++) {
+                var p = point(i, value);
+                points.push(p[0].toFixed(1) + ',' + p[1].toFixed(1));
+            }
+            rings += '<polygon points="' + points.join(' ') +
+                '" fill="none" stroke="#30363d" stroke-width="1"/>';
+        });
+        var spokes = '';
+        var labels = '';
+        axes.forEach(function (axis, index) {
+            var outer = point(index, 1);
+            spokes += '<line x1="' + cx + '" y1="' + cy + '" x2="' + outer[0].toFixed(1) +
+                '" y2="' + outer[1].toFixed(1) + '" stroke="#30363d" stroke-width="1"/>';
+            var labelPoint = point(index, 1.22);
+            var anchor = Math.abs(labelPoint[0] - cx) < 8 ? 'middle'
+                : (labelPoint[0] > cx ? 'start' : 'end');
+            var value = axis.value === null || axis.value === undefined
+                ? '—' : Math.round(axis.value * 100) + '%';
+            labels += '<text x="' + labelPoint[0].toFixed(1) + '" y="' + labelPoint[1].toFixed(1) +
+                '" text-anchor="' + anchor + '" fill="#c9d1d9" font-size="10">' +
+                escapeHtml(axis.label) + '</text>' +
+                '<text x="' + labelPoint[0].toFixed(1) + '" y="' + (labelPoint[1] + 12).toFixed(1) +
+                '" text-anchor="' + anchor + '" fill="#8b949e" font-size="9">' + value + '</text>';
+        });
+        return '<svg viewBox="0 0 ' + size + ' ' + size + '" width="' + size + '" height="' + size +
+            '" role="img" aria-label="Power profile radar">' +
+            rings + spokes +
+            polygon(function (axis) { return axis.bracketMedian; }, '#8b949e', true) +
+            polygon(function (axis) { return axis.value; }, '#58a6ff', false) +
+            labels + '</svg>';
+    }
+
+    function renderPowerPanel() {
+        if (!$('#power-intent')) return;
+        var doctorLink = $('#power-doctor-link');
+        if (doctorLink) {
+            doctorLink.href = '/deck-review' + (deck.name ? '?deck=' + encodeURIComponent(deck.name) : '');
+        }
+        renderPowerIntent(false);
+        updatePowerIntentStatus();
+        var radar = $('#power-radar');
+        var axesEl = $('#power-axes');
+        var caveats = $('#power-caveats');
+        var profile = deckPowerProfile;
+        if (!profile) {
+            if (radar) radar.innerHTML = '';
+            if (axesEl) axesEl.innerHTML = '';
+            if (caveats) caveats.innerHTML = '';
+            return;
+        }
+        if (radar) radar.innerHTML = powerRadarSvg(profile.axes || []);
+        var simEl = $('#power-sim');
+        if (simEl) {
+            var sim = profile.sim;
+            var savedGoldfish = deck.goldfish;
+            if (!sim) {
+                if (savedGoldfish && savedGoldfish.result) {
+                    simEl.innerHTML = goldfishIsFresh()
+                        ? 'Saved goldfish loaded; refreshing the profile…'
+                        : 'Saved goldfish is stale after deck or plan-card edits. Run again to replace it.';
+                } else {
+                    simEl.innerHTML = 'Goldfish not run. Run it to measure commander castability and color screw.';
+                }
+            } else {
+                var bits = [];
+                if (sim.commanderMedianTurn !== null && sim.commanderMedianTurn !== undefined) {
+                    bits.push('commander castable ~T' + sim.commanderMedianTurn);
+                }
+                if (sim.commanderCastableBy4 !== null && sim.commanderCastableBy4 !== undefined) {
+                    bits.push(Math.round(sim.commanderCastableBy4 * 100) + '% by T4');
+                }
+                if (sim.commanderColorScrewRate !== null && sim.commanderColorScrewRate !== undefined) {
+                    bits.push('color-blocked ' + Math.round(sim.commanderColorScrewRate * 100) + '%');
+                }
+                if (sim.planMedianTurn !== null && sim.planMedianTurn !== undefined) {
+                    bits.push('plan online ~T' + sim.planMedianTurn);
+                }
+                if (sim.keepRate !== null && sim.keepRate !== undefined) {
+                    bits.push('keep ' + Math.round(sim.keepRate * 100) + '%');
+                }
+                if (savedGoldfish && savedGoldfish.updatedAt) {
+                    bits.push('saved ' + handSimDateTime(savedGoldfish.updatedAt));
+                }
+                simEl.innerHTML = '<strong>Goldfish:</strong> ' + escapeHtml(bits.join(' · '));
+            }
+        }
+        if (axesEl) {
+            var html = '<table class="power-axes"><thead><tr><th>Axis</th><th>Score</th>' +
+                '<th>Source</th><th>vs bracket</th></tr></thead><tbody>';
+            (profile.axes || []).forEach(function (axis) {
+                var delta = axis.delta === null || axis.delta === undefined ? '—'
+                    : (axis.delta > 0 ? '+' : '') + Math.round(axis.delta * 100) + ' pts';
+                html += '<tr><td><div class="power-axis-label">' + escapeHtml(axis.label) +
+                    '</div><div class="power-axis-note">' + escapeHtml(axis.note || axis.description || '') +
+                    '</div></td><td>' + powerFormatValue(axis.value) + '</td><td>' +
+                    powerSourceBadge(axis) + '</td><td>' + escapeHtml(delta) + '</td></tr>';
+            });
+            html += '</tbody></table>';
+            axesEl.innerHTML = html;
+        }
+        var commentaryEl = $('#power-commentary');
+        if (commentaryEl) {
+            var commentary = profile.commentary || [];
+            if (!commentary.length) {
+                commentaryEl.innerHTML = '';
+            } else {
+                commentaryEl.innerHTML = '<h3>Why these scores?</h3><ul>' +
+                    commentary.map(function (item) {
+                        return '<li><strong>' + escapeHtml(item.label) + ':</strong> ' +
+                            escapeHtml(item.text) + '</li>';
+                    }).join('') + '</ul>';
+            }
+        }
+        if (caveats) {
+            caveats.innerHTML = (profile.caveats || []).map(function (line) {
+                return '<li>' + escapeHtml(line) + '</li>';
+            }).join('');
+        }
+    }
+
+    function setPowerStatus(message, kind) {
+        var el = $('#power-status');
+        if (!el) return;
+        el.textContent = message || '';
+        el.className = 'power-status' + (kind ? ' ' + kind : '');
+    }
+
+    function runPowerProfile() {
+        if (powerRunInProgress) return;
+        if (!deck.cards || !deck.cards.length) {
+            setPowerStatus('Add cards before running the goldfish.', 'error');
+            return;
+        }
+        powerRunInProgress = true;
+        var runBtn = $('#power-run');
+        if (runBtn) runBtn.disabled = true;
+        setPowerStatus('Running goldfish…');
+        var brief = readPowerIntent();
+        var sim = null;
+        try {
+            sim = simulateTurns(deck, {
+                simulations: 2000,
+                turns: 8,
+                minLands: 2,
+                maxMulligans: 1,
+                freeMulligan: true,
+                drawFirstTurn: true,
+                planCards: brief.plan_cards || [],
+                commanderRole: brief.commander_role || ''
+            });
+        } catch (err) {
+            sim = { error: 'Simulation failed.' };
+        }
+        if (!sim || sim.error) {
+            powerRunFinished((sim && sim.error) || 'Simulation failed.', 'error');
+            return;
+        }
+        var signature = powerSimSignature(deck, brief);
+        deck.goldfish = { signature: signature, result: sim, updatedAt: '' };
+        deckPowerSim = sim;
+        setPowerStatus('Running analysis…');
+        saveGoldfish(sim, signature);
+        runDeckAnalysis(sim);
+        setTimeout(function () {
+            if (powerRunInProgress) {
+                powerRunFinished('Analysis is taking too long; try again.', 'error');
+            }
+        }, 8000);
+    }
+
+    function saveGoldfish(sim, signature) {
+        if (!deck.name) {
+            setPowerStatus('Name the deck to save the goldfish.', 'error');
+            return;
+        }
+        if (!deck._savedName) {
+            // The deck file does not exist yet. Let the normal autosave create
+            // it, then retry the goldfish write.
+            saveCurrentDeck();
+            setTimeout(function () {
+                if (deck._savedName) saveGoldfish(sim, signature);
+            }, 1300);
+            return;
+        }
+        fetch('/api/deck/goldfish', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                name: deck.name,
+                goldfish: { signature: signature, result: sim }
+            })
+        })
+        .then(function (r) {
+            return r.json().then(function (data) {
+                return { status: r.status, data: data };
+            });
+        })
+        .then(function (res) {
+            if (res.status === 404) {
+                saveCurrentDeck();
+                setTimeout(function () {
+                    if (deck._savedName) saveGoldfish(sim, signature);
+                }, 1300);
+                return;
+            }
+            if (!res.data || !res.data.success) {
+                setPowerStatus(
+                    (res.data && res.data.error) || 'Could not save goldfish.',
+                    'error'
+                );
+                return;
+            }
+            deck.goldfish = res.data.goldfish;
+            renderPowerPanel();
+        })
+        .catch(function () {
+            setPowerStatus('Could not save goldfish (network).', 'error');
+        });
+    }
+
+    function powerRunFinished(message, kind) {
+        powerRunInProgress = false;
+        var runBtn = $('#power-run');
+        if (runBtn) runBtn.disabled = false;
+        if (message) setPowerStatus(message, kind);
+    }
+
+    function powerIntentChanged(e) {
+        // The plan-card picker adds/removes its own entries and fires analysis
+        // explicitly; typing in its search box must not rewrite the list.
+        if (e && e.target && e.target.id === 'power-plan-cards') return;
+        readPowerIntent();
+        scheduleDeckAnalysis();
+        schedulePowerBriefSave();
+        updatePowerIntentStatus();
+    }
+
+    function powerBriefPayload() {
+        return {
+            name: deck.name,
+            brief: ensureBrief(),
+            baseBriefUpdatedAt: deck.reviewNotesUpdatedAt || ''
+        };
+    }
+
+    function schedulePowerBriefSave() {
+        if (powerBriefSaveTimer) clearTimeout(powerBriefSaveTimer);
+        powerBriefSaveTimer = setTimeout(function () {
+            powerBriefSaveTimer = null;
+            savePowerBrief();
+        }, 600);
+    }
+
+    function savePowerBrief() {
+        if (!deck.name) {
+            setPowerStatus('Name the deck to save intent.', 'error');
+            return;
+        }
+        if (!deck._savedName) {
+            // The deck file does not exist yet. Let the normal deck autosave
+            // create it, then retry the brief write.
+            saveCurrentDeck();
+            setPowerStatus('Saving deck, then intent…');
+            setTimeout(function () {
+                if (deck._savedName) savePowerBrief();
+            }, 1300);
+            return;
+        }
+        if (powerBriefSaving) {
+            powerBriefPending = true;
+            return;
+        }
+        powerBriefSaving = true;
+        fetch('/api/deck/brief', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(powerBriefPayload())
+        })
+        .then(function (r) {
+            return r.json().then(function (data) {
+                return { status: r.status, data: data };
+            });
+        })
+        .then(function (res) {
+            powerBriefSaving = false;
+            if (res.status === 404) {
+                saveCurrentDeck();
+                setTimeout(function () {
+                    if (deck._savedName) savePowerBrief();
+                }, 1300);
+                return;
+            }
+            if (res.status === 409) {
+                setPowerStatus('Intent changed elsewhere. Reload the deck to merge.', 'error');
+                return;
+            }
+            if (!res.data || !res.data.success) {
+                setPowerStatus((res.data && res.data.error) || 'Could not save intent.', 'error');
+                return;
+            }
+            deck.reviewNotesUpdatedAt = res.data.briefUpdatedAt || '';
+            setPowerStatus('Intent saved.', 'ok');
+            if (powerBriefPending) {
+                powerBriefPending = false;
+                savePowerBrief();
+            }
+        })
+        .catch(function () {
+            powerBriefSaving = false;
+            setPowerStatus('Could not save intent (network).', 'error');
+            if (powerBriefPending) {
+                powerBriefPending = false;
+                savePowerBrief();
+            }
+        });
+    }
+
+    function flushPowerBrief() {
+        if (!deck.name || !deck._savedName) return;
+        if (!powerBriefSaveTimer && !powerBriefPending && !powerBriefSaving) return;
+        if (powerBriefSaveTimer) {
+            clearTimeout(powerBriefSaveTimer);
+            powerBriefSaveTimer = null;
+        }
+        try {
+            navigator.sendBeacon(
+                '/api/deck/brief',
+                new Blob([JSON.stringify(powerBriefPayload())], { type: 'application/json' })
+            );
+        } catch (e) { /* ignore */ }
+    }
+
+    function initPowerPanel() {
+        var intent = $('#power-intent');
+        if (intent) {
+            intent.addEventListener('input', powerIntentChanged);
+            intent.addEventListener('change', powerIntentChanged);
+        }
+        var run = $('#power-run');
+        if (run) run.addEventListener('click', runPowerProfile);
+        window.addEventListener('beforeunload', flushPowerBrief);
+        document.addEventListener('visibilitychange', function () {
+            if (document.visibilityState === 'hidden') flushPowerBrief();
+        });
     }
 
     /* ── Pricing ── */
@@ -1755,6 +3594,8 @@
         makeDeckCardRowsDraggable();
         initSectionDropZones();
         scheduleDeckAnalysis();
+        refreshHandSimDeckInputs();
+        updateHandSimStale();
     }
 
     function analysisPayload() {
@@ -1782,23 +3623,37 @@
         analysisTimer = setTimeout(runDeckAnalysis, 350);
     }
 
-    function runDeckAnalysis() {
+    function runDeckAnalysis(sim) {
+        var effectiveSim = sim;
+        if (!effectiveSim && goldfishIsFresh()) {
+            effectiveSim = deck.goldfish.result;
+        }
         var requestId = ++analysisRequestId;
+        var payload = { deck: analysisPayload() };
+        if (effectiveSim) payload.options = { sim: effectiveSim };
         fetch('/api/deck/analyze', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ deck: analysisPayload() })
+            body: JSON.stringify(payload)
         })
         .then(function (r) { return r.json(); })
         .then(function (data) {
             if (requestId !== analysisRequestId) return;
             if (data.error || !data.audit) return;
             deckAnalysis = data.audit;
+            deckPowerProfile = data.powerProfile || null;
+            if (effectiveSim) deckPowerSim = effectiveSim;
             applyAnalysisRoles(data.audit);
             renderDeckAnalysis(data.audit);
+            renderPowerPanel();
             renderGuidelineProgress();
+            updateHandSimStale();
+            if (sim) powerRunFinished('Profile refreshed with goldfish.', 'ok');
         })
-        .catch(function () { /* analysis is advisory; keep the deck usable */ });
+        .catch(function () {
+            /* analysis is advisory; keep the deck usable */
+            if (sim) powerRunFinished('Analysis failed; the deck is unchanged.', 'error');
+        });
     }
 
     function applyAnalysisRoles(audit) {
@@ -1836,7 +3691,10 @@
             'Lands': 'Lands', 'Ramp': 'Ramp', 'Fast Mana': 'Ramp',
             'Card Draw': 'Draw', 'Card Selection': 'Draw',
             'Targeted Removal': 'Removal', 'Board Wipe': 'Removal',
-            'Counterspell': 'Removal'
+            'Counterspell': 'Removal',
+            // Legacy classifyCard() outputs (used when a deck has not been
+            // enriched by /api/deck/analyze yet).
+            'Draw': 'Draw', 'Removal': 'Removal', 'Core': 'Core'
         };
         for (var i = 0; i < roles.length; i++) {
             if (map[roles[i]]) return map[roles[i]];
@@ -4241,6 +6099,10 @@
                 }
                 if (!confirm('Clear the entire deck? This cannot be undone.')) return;
                 deck.clear();
+                handSimAddedCards = [];
+                handSimRemovedCards = [];
+                handSimTagSelection = {};
+                resetHandSimResults();
                 $('#deck-name').value = '';
                 renderAll();
                 saveCurrentDeck();
@@ -4276,6 +6138,13 @@
         deck.name = data.name || name;
         deck._savedName = deck.name;
         updateHistoryBtnVisibility();
+        handSimAddedCards = [];
+        handSimRemovedCards = [];
+        handSimTagSelection = {};
+        resetHandSimResults();
+        deckPowerProfile = null;
+        deckPowerSim = null;
+        renderPowerIntent(true);
 
         // Render deck UI immediately — don't wait for network calls
         $('#deck-name').value = deck.name;
@@ -4718,6 +6587,10 @@
                 contents.forEach(function (c) {
                     c.hidden = c.dataset.tool !== tool;
                 });
+                if (tool === 'power') {
+                    renderPowerIntent(true);
+                    renderPowerPanel();
+                }
             });
         });
 
@@ -4762,6 +6635,1520 @@
         initOutlineTab();
     }
 
+    /* ─── Hand Simulator UI ─── */
+    var handSimResult = null;
+    var handSimResultSignature = '';
+    var handSimResultOptionSignature = '';
+    var handSimResultTimestamp = '';
+    var handSimHistory = [];
+    var handSimHistoryKey = null;
+    var handSimKeepLimit = HAND_SIM_DEFAULT_KEEP;
+    var handSimSelectedRunId = null;
+    var handSimTagSelection = {};
+    var handSimAddedCards = [];
+    var handSimRemovedCards = [];
+    var handSimRunning = false;
+
+    function handSimDateTime(value) {
+        var date = new Date(value);
+        if (isNaN(date.getTime())) return String(value || '');
+        function pad(n) { return n < 10 ? '0' + n : String(n); }
+        return date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate()) +
+            ' ' + pad(date.getHours()) + ':' + pad(date.getMinutes()) + ':' + pad(date.getSeconds());
+    }
+
+    function handSimClampInt(value, fallback, low, high) {
+        var number = parseInt(value, 10);
+        if (isNaN(number)) number = fallback;
+        return Math.max(low, Math.min(high, number));
+    }
+
+    function handSimFormatInt(value) {
+        return String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    }
+
+    function handSimPct(rate) {
+        var pct = (rate || 0) * 100;
+        if (pct > 0 && pct < 0.1) return '&lt;0.1%';
+        return pct.toFixed(1) + '%';
+    }
+
+    function handSimNum(value) {
+        return (Number(value) || 0).toFixed(2);
+    }
+
+    function handSimAtLeast(dist, n) {
+        var total = 0;
+        for (var i = 0; i < dist.length; i++) {
+            if (dist[i].value >= n) total += dist[i].rate;
+        }
+        return total;
+    }
+
+    function handSimCsvCell(value) {
+        var text = String(value == null ? '' : value);
+        if (/[",\n\r]/.test(text)) return '"' + text.replace(/"/g, '""') + '"';
+        return text;
+    }
+
+    function handSimDownload(filename, content, mime) {
+        var blob = new Blob([content], { type: mime || 'text/plain' });
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+    }
+
+    function handSimStorageKey() {
+        var name = String(deck.name || '').trim();
+        return HAND_SIM_STORAGE_PREFIX + (name || '(unsaved)');
+    }
+
+    function handSimReadStore(key) {
+        try {
+            var raw = localStorage.getItem(key);
+            if (!raw) return { keep: HAND_SIM_DEFAULT_KEEP, runs: [] };
+            var data = JSON.parse(raw);
+            if (!data || !Array.isArray(data.runs)) {
+                return { keep: HAND_SIM_DEFAULT_KEEP, runs: [] };
+            }
+            return {
+                keep: handSimClampInt(data.keep, HAND_SIM_DEFAULT_KEEP, 1, 50),
+                runs: data.runs.filter(function (run) {
+                    return run && run.result && run.result.cards;
+                })
+            };
+        } catch (e) {
+            return { keep: HAND_SIM_DEFAULT_KEEP, runs: [] };
+        }
+    }
+
+    function handSimPersist() {
+        try {
+            localStorage.setItem(handSimStorageKey(), JSON.stringify({
+                version: 1,
+                keep: handSimKeepLimit,
+                runs: handSimHistory
+            }));
+        } catch (e) { /* storage may be unavailable or full */ }
+    }
+
+    function handSimTrimHistory() {
+        if (handSimHistory.length > handSimKeepLimit) {
+            handSimHistory.length = handSimKeepLimit;
+        }
+    }
+
+    function handSimSyncHistoryForDeck() {
+        var key = handSimStorageKey();
+        if (key === handSimHistoryKey) return false;
+        handSimHistoryKey = key;
+        var stored = handSimReadStore(key);
+        handSimKeepLimit = stored.keep;
+        handSimHistory = stored.runs;
+        handSimTrimHistory();
+        handSimSelectedRunId = null;
+        var keepInput = $('#hand-sim-keep');
+        if (keepInput) keepInput.value = String(handSimKeepLimit);
+        return true;
+    }
+
+    function handSimDeckTags() {
+        var tags = {};
+        (deck.cards || []).forEach(function (card) {
+            var list = card && Array.isArray(card.tags) ? card.tags : [];
+            list.forEach(function (tag) {
+                var name = String(tag || '').trim();
+                if (!name) return;
+                var key = handSimRoleKey(name);
+                if (!tags[key]) tags[key] = { key: key, name: name, count: 0 };
+                tags[key].count += parseInt(card.quantity, 10) || 1;
+            });
+        });
+        return Object.keys(tags).map(function (key) { return tags[key]; })
+            .sort(function (a, b) { return a.name.localeCompare(b.name); });
+    }
+
+    function handSimSelectedTagRoles() {
+        var selected = [];
+        handSimDeckTags().forEach(function (tag) {
+            if (handSimTagSelection[tag.key] !== false) selected.push(tag.name);
+        });
+        return selected;
+    }
+
+    function handSimColorMinimumsFromControls() {
+        var mins = {};
+        HAND_SIM_COLORS.forEach(function (color) {
+            var input = $('#hand-sim-min-' + color.key.toLowerCase());
+            mins[color.key] = input ? handSimClampInt(input.value, 0, 0, 7) : 0;
+        });
+        return mins;
+    }
+
+    function handSimAdjustmentState() {
+        return {
+            added: handSimAddedCards.map(function (adj) {
+                return { name: adj.name, quantity: adj.quantity, card: adj.card };
+            }),
+            removed: handSimRemovedCards.map(function (adj) {
+                return { name: adj.name, quantity: adj.quantity, card: adj.card };
+            })
+        };
+    }
+
+    function handSimAdjustmentCopy() {
+        return handSimAdjustmentState();
+    }
+
+    function handSimAdjustmentText(adjustments) {
+        if (!adjustments) return '';
+        if (Array.isArray(adjustments)) {
+            // Legacy run shape from the first sandbox iteration.
+            if (!adjustments.length) return '';
+            return adjustments.map(function (adj) {
+                return (adj.delta > 0 ? '+' : '') + adj.delta + ' ' + adj.name;
+            }).join(', ');
+        }
+        var parts = [];
+        if (adjustments.added && adjustments.added.length) {
+            parts.push('Added ' + adjustments.added.map(function (adj) {
+                return adj.quantity + ' ' + adj.name;
+            }).join(', '));
+        }
+        if (adjustments.removed && adjustments.removed.length) {
+            parts.push('Removed ' + adjustments.removed.map(function (adj) {
+                return adj.quantity + ' ' + adj.name;
+            }).join(', '));
+        }
+        return parts.join(' · ');
+    }
+
+    function handSimAdjustmentCount(adjustments) {
+        if (!adjustments) return 0;
+        if (Array.isArray(adjustments)) return adjustments.length;
+        return (adjustments.added || []).length + (adjustments.removed || []).length;
+    }
+
+    function handSimBaseQuantity(name) {
+        var key = String(name || '').toLowerCase();
+        var total = 0;
+        (deck.cards || []).forEach(function (card) {
+            if (String(card.name || '').toLowerCase() === key) {
+                total += parseInt(card.quantity, 10) || 1;
+            }
+        });
+        return total;
+    }
+
+    function handSimRemovedQuantity(name) {
+        var key = String(name || '').toLowerCase();
+        var total = 0;
+        handSimRemovedCards.forEach(function (adj) {
+            if (String(adj.name || '').toLowerCase() === key) total += adj.quantity;
+        });
+        return total;
+    }
+
+    function handSimFindAdjustment(list, name) {
+        var key = String(name || '').toLowerCase();
+        for (var i = 0; i < list.length; i++) {
+            if (String(list[i].name || '').toLowerCase() === key) return list[i];
+        }
+        return null;
+    }
+
+    function handSimAddedMax(card) {
+        return isSingletonExempt(card) ? 99 : 1;
+    }
+
+    function handSimAddAddedCard(card, quantity) {
+        if (!card || !card.name) return;
+        var qty = Math.max(1, parseInt(quantity, 10) || 1);
+        var maxQty = handSimAddedMax(card);
+        var remaining = handSimBaseQuantity(card.name) - handSimRemovedQuantity(card.name);
+        if (maxQty === 1 && remaining > 0) {
+            showToast(card.name + ' is already in the deck. Remove it first to simulate a replacement.');
+            return;
+        }
+        if (maxQty === 1 && qty > 1) {
+            showToast('Only one copy of ' + card.name + ' is allowed in Commander.');
+            qty = 1;
+        }
+        var existing = handSimFindAdjustment(handSimAddedCards, card.name);
+        if (existing) {
+            existing.quantity = Math.min(maxQty, existing.quantity + qty);
+            existing.card = card;
+        } else {
+            handSimAddedCards.push({ name: card.name, quantity: qty, card: card });
+        }
+        renderHandSimAdjustments();
+        updateHandSimStale();
+    }
+
+    function handSimAddRemovedCard(card, quantity) {
+        if (!card || !card.name) return;
+        var base = handSimBaseQuantity(card.name);
+        if (!base) {
+            showToast(card.name + ' is not in the deck.');
+            return;
+        }
+        var qty = Math.max(1, parseInt(quantity, 10) || 1);
+        var existing = handSimFindAdjustment(handSimRemovedCards, card.name);
+        var current = existing ? existing.quantity : 0;
+        var next = Math.min(base, current + qty);
+        if (existing) existing.quantity = next;
+        else handSimRemovedCards.push({ name: card.name, quantity: next, card: card });
+        renderHandSimAdjustments();
+        updateHandSimStale();
+    }
+
+    function handSimValidateAdjustments() {
+        var effective = applyHandSimAdjustments(deck, handSimAdjustmentState());
+        var mainCount = effective.cards.reduce(function (sum, card) {
+            return sum + (parseInt(card.quantity, 10) || 1);
+        }, 0);
+        var total = mainCount + (deck.commander ? 1 : 0);
+        var errors = [];
+        if (total > 100) {
+            errors.push('Effective deck has ' + total + ' cards; the limit is 100.');
+        }
+        effective.cards.forEach(function (card) {
+            var qty = parseInt(card.quantity, 10) || 1;
+            if (!isSingletonExempt(card) && qty > 1) {
+                errors.push('Only one copy of ' + card.name + ' is allowed.');
+            }
+        });
+        return { effective: effective, mainCount: mainCount, total: total, errors: errors };
+    }
+
+    function handSimAdjustmentRowsHtml(kind, items) {
+        if (!items.length) {
+            return '<p class="hand-sim-adjust-empty">No cards ' +
+                (kind === 'added' ? 'added' : 'removed') + '.</p>';
+        }
+        var html = '';
+        items.forEach(function (adj) {
+            var base = handSimBaseQuantity(adj.name);
+            var max = kind === 'added' ? handSimAddedMax(adj.card) : Math.max(1, base);
+            var resultQty = kind === 'added'
+                ? base + adj.quantity
+                : Math.max(0, base - adj.quantity);
+            html += '<div class="hand-sim-adjust-row" data-list="' + kind + '" data-key="' +
+                    escapeAttr(String(adj.name).toLowerCase()) + '">' +
+                '<span class="hand-sim-adjust-name" title="' + escapeAttr(adj.name) + '">' +
+                    escapeHtml(adj.name) + '</span>' +
+                '<input type="number" class="hand-sim-adjust-qty-input" min="1" max="' + max +
+                    '" value="' + adj.quantity + '" title="Copies">' +
+                '<span class="hand-sim-adjust-qty">' + base + ' → ' + resultQty + '</span>' +
+                '<button type="button" class="hand-sim-adjust-remove" data-action="remove" title="Remove row">✕</button>' +
+            '</div>';
+        });
+        return html;
+    }
+
+    function renderHandSimAdjustments() {
+        var addedList = $('#hand-sim-added-list');
+        var removedList = $('#hand-sim-removed-list');
+        var summary = $('#hand-sim-adjust-summary');
+        if (addedList) {
+            addedList.innerHTML = handSimAdjustmentRowsHtml('added', handSimAddedCards);
+        }
+        if (removedList) {
+            removedList.innerHTML = handSimAdjustmentRowsHtml('removed', handSimRemovedCards);
+        }
+        if (!summary) return;
+        var check = handSimValidateAdjustments();
+        var summaryText = '<strong>Effective deck:</strong> ' + check.mainCount + ' main' +
+            (deck.commander ? ' + 1 commander' : '') + ' = ' + check.total + ' / 100';
+        if (check.errors.length) {
+            summary.className = 'hand-sim-adjust-summary error';
+            summaryText += '<div class="hand-sim-adjust-error">' +
+                escapeHtml(check.errors.join(' ')) + '</div>';
+        } else {
+            summary.className = 'hand-sim-adjust-summary ok';
+            summaryText += '<div class="hand-sim-adjust-ok">Valid for simulation</div>';
+        }
+        summary.innerHTML = summaryText;
+    }
+
+    function handSimResetAdjustments() {
+        handSimAddedCards = [];
+        handSimRemovedCards = [];
+        renderHandSimAdjustments();
+        updateHandSimStale();
+    }
+
+    function renderHandSimTagRoles() {
+        var wrap = $('#hand-sim-tag-roles');
+        var list = $('#hand-sim-tag-role-list');
+        if (!wrap || !list) return;
+        var tags = handSimDeckTags();
+        var present = {};
+        tags.forEach(function (tag) { present[tag.key] = true; });
+        Object.keys(handSimTagSelection).forEach(function (key) {
+            if (!present[key]) delete handSimTagSelection[key];
+        });
+        if (!tags.length) {
+            wrap.hidden = true;
+            list.innerHTML = '';
+            return;
+        }
+        wrap.hidden = false;
+        var html = '';
+        tags.forEach(function (tag) {
+            if (!(tag.key in handSimTagSelection)) handSimTagSelection[tag.key] = true;
+            var checked = handSimTagSelection[tag.key] !== false ? ' checked' : '';
+            html += '<label class="hand-sim-tag-chip">' +
+                '<input type="checkbox" class="hand-sim-tag-cb" data-tag="' + escapeAttr(tag.name) + '"' + checked + '>' +
+                '<span>' + escapeHtml(tag.name) + '</span>' +
+                '<span class="hand-sim-tag-count">' + tag.count + '</span>' +
+            '</label>';
+        });
+        list.innerHTML = html;
+    }
+
+    function handSimCurrentOptions() {
+        var count = $('#hand-sim-count');
+        if (!count) return null;
+        var seedInput = $('#hand-sim-seed');
+        var keepInput = $('#hand-sim-keep');
+        return {
+            simulations: parseInt(count.value, 10) || 10000,
+            minLands: parseInt($('#hand-sim-min-lands').value, 10) || 0,
+            maxMulligans: parseInt($('#hand-sim-max-mull').value, 10) || 0,
+            freeMulligan: !!($('#hand-sim-free') && $('#hand-sim-free').checked),
+            drawFirstTurn: !!($('#hand-sim-draw-first') && $('#hand-sim-draw-first').checked),
+            seed: seedInput && seedInput.value.trim() ? seedInput.value.trim() : undefined,
+            keep: keepInput ? handSimClampInt(keepInput.value, HAND_SIM_DEFAULT_KEEP, 1, 50) : handSimKeepLimit,
+            tagRoles: handSimSelectedTagRoles(),
+            colorMinimums: handSimColorMinimumsFromControls(),
+            adjustments: handSimAdjustmentCopy()
+        };
+    }
+
+    function handSimOptionsSignature(options) {
+        if (!options) return '';
+        var adjustments = options.adjustments || {};
+        var adjustmentKey;
+        if (Array.isArray(adjustments)) {
+            adjustmentKey = {
+                legacy: adjustments.map(function (adj) {
+                    return [String(adj.name || '').toLowerCase(), parseInt(adj.delta, 10) || 0];
+                }).sort()
+            };
+        } else {
+            adjustmentKey = {
+                added: (adjustments.added || []).map(function (adj) {
+                    return [String(adj.name || '').toLowerCase(), parseInt(adj.quantity, 10) || 0];
+                }).sort(),
+                removed: (adjustments.removed || []).map(function (adj) {
+                    return [String(adj.name || '').toLowerCase(), parseInt(adj.quantity, 10) || 0];
+                }).sort()
+            };
+        }
+        return JSON.stringify({
+            simulations: options.simulations,
+            minLands: options.minLands,
+            maxMulligans: options.maxMulligans,
+            freeMulligan: !!options.freeMulligan,
+            drawFirstTurn: !!options.drawFirstTurn,
+            seed: options.seed == null ? '' : String(options.seed),
+            tagRoles: (options.tagRoles || []).slice().sort(),
+            colorMinimums: options.colorMinimums || {},
+            adjustments: adjustmentKey
+        });
+    }
+
+    function handSimRolesMissing() {
+        var cards = (deck && deck.cards) || [];
+        for (var i = 0; i < cards.length; i++) {
+            var card = cards[i];
+            if (card && !card.rolesVersion &&
+                    !(Array.isArray(card.roles) && card.roles.length)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    function handSimEnsureRoles(callback) {
+        if (!handSimRolesMissing()) {
+            callback();
+            return;
+        }
+        var signature = handSimSignature(deck);
+        fetch('/api/deck/analyze', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ deck: analysisPayload() })
+        })
+        .then(function (r) { return r.json(); })
+        .then(function (data) {
+            if (handSimSignature(deck) !== signature) {
+                callback();
+                return;
+            }
+            if (data && data.audit) {
+                deckAnalysis = data.audit;
+                applyAnalysisRoles(data.audit);
+                renderDeckAnalysis(data.audit);
+                renderGuidelineProgress();
+            }
+            callback();
+        })
+        .catch(function () { callback(); });
+    }
+
+    function handSimFindRun(id) {
+        for (var i = 0; i < handSimHistory.length; i++) {
+            if (handSimHistory[i].id === id) return handSimHistory[i];
+        }
+        return null;
+    }
+
+    function handSimRunSummary(run) {
+        var result = run.result || {};
+        var mulligan = result.mulligan || {};
+        var opening = result.opening || {};
+        var bits = [
+            handSimFormatInt(result.simulations || 0) + ' games',
+            'seed ' + (result.seed == null ? '?' : result.seed)
+        ];
+        if (mulligan.minLands > 0) bits.push('mulligan ' + handSimPct(mulligan.rate));
+        bits.push('open ' + handSimNum(opening.averageLands) + ' lands');
+        var adjustmentCount = handSimAdjustmentCount(result.adjustments);
+        if (adjustmentCount) {
+            bits.push(handSimFormatInt(adjustmentCount) + ' adjustment' +
+                (adjustmentCount === 1 ? '' : 's'));
+        }
+        return bits.join(' · ');
+    }
+
+    function renderHandSimHistory() {
+        handSimSyncHistoryForDeck();
+        var list = $('#hand-sim-history-list');
+        var count = $('#hand-sim-history-count');
+        var clearBtn = $('#hand-sim-history-clear');
+        if (!list) return;
+        if (count) count.textContent = '(' + handSimHistory.length + '/' + handSimKeepLimit + ')';
+        if (clearBtn) clearBtn.disabled = !handSimHistory.length;
+        if (!handSimHistory.length) {
+            list.innerHTML = '<p class="hand-sim-history-empty">No saved runs for this deck yet. ' +
+                'Runs are kept per deck in this browser.</p>';
+            return;
+        }
+        var html = '';
+        handSimHistory.forEach(function (run) {
+            var selected = run.id === handSimSelectedRunId ? ' hand-sim-history-row-selected' : '';
+            html += '<div class="hand-sim-history-row' + selected + '" data-run-id="' + escapeAttr(run.id) + '">' +
+                '<div class="hand-sim-history-main">' +
+                    '<div class="hand-sim-history-time">' + escapeHtml(handSimDateTime(run.timestamp)) + '</div>' +
+                    '<div class="hand-sim-history-meta">' + handSimRunSummary(run) + '</div>' +
+                '</div>' +
+                '<div class="hand-sim-history-actions">' +
+                    '<button type="button" data-action="view" class="btn-deck-action btn-secondary">View</button>' +
+                    '<button type="button" data-action="html" class="btn-deck-action btn-secondary">HTML</button>' +
+                    '<button type="button" data-action="delete" class="btn-deck-action btn-danger" title="Delete run">✕</button>' +
+                '</div>' +
+            '</div>';
+        });
+        list.innerHTML = html;
+    }
+
+    function handSimAddRun(result, options) {
+        handSimSyncHistoryForDeck();
+        var timestamp = new Date().toISOString();
+        result.timestamp = timestamp;
+        var run = {
+            id: String(Date.now()) + '-' + String(result.seed),
+            timestamp: timestamp,
+            deckName: deck.name || '',
+            commanderName: deck.commander && deck.commander.name ? deck.commander.name : '',
+            deckSignature: handSimSignature(deck),
+            options: options,
+            result: result
+        };
+        handSimHistory.unshift(run);
+        handSimTrimHistory();
+        handSimPersist();
+        handSimSelectedRunId = run.id;
+        renderHandSimHistory();
+        return run;
+    }
+
+    function handSimViewRun(id) {
+        handSimSyncHistoryForDeck();
+        var run = handSimFindRun(id);
+        if (!run) return;
+        handSimResult = run.result;
+        handSimResultSignature = run.deckSignature || '';
+        handSimResultOptionSignature = handSimOptionsSignature(run.options || {});
+        handSimResultTimestamp = run.timestamp || '';
+        handSimSelectedRunId = run.id;
+        renderHandSimResults(handSimResult);
+        renderHandSimHistory();
+        var status = $('#hand-sim-status');
+        if (status) {
+            status.textContent = 'Viewing run from ' + handSimDateTime(run.timestamp) + '.';
+            status.className = 'hand-sim-status';
+        }
+        updateHandSimStale();
+    }
+
+    function handSimDeleteRun(id) {
+        handSimSyncHistoryForDeck();
+        var index = -1;
+        for (var i = 0; i < handSimHistory.length; i++) {
+            if (handSimHistory[i].id === id) { index = i; break; }
+        }
+        if (index === -1) return;
+        var wasSelected = handSimSelectedRunId === id;
+        handSimHistory.splice(index, 1);
+        handSimPersist();
+        if (wasSelected) {
+            handSimSelectedRunId = null;
+            resetHandSimResults();
+        }
+        renderHandSimHistory();
+        showToast('Simulation run deleted.');
+    }
+
+    function handSimClearHistory() {
+        handSimSyncHistoryForDeck();
+        if (!handSimHistory.length) return;
+        if (!window.confirm('Clear all saved simulation runs for this deck?')) return;
+        handSimHistory = [];
+        handSimSelectedRunId = null;
+        handSimPersist();
+        renderHandSimHistory();
+        resetHandSimResults();
+        showToast('Simulation history cleared.');
+    }
+
+    function handSimLandRows(result) {
+        var html = '';
+        var max = result.opening.lands.length - 1;
+        for (var i = 0; i <= max; i++) {
+            var opening = result.opening.lands[i];
+            var turn = result.turn ? result.turn.lands[i] : null;
+            var cls = opening.count ? '' : ' class="hand-sim-zero"';
+            html += '<tr' + cls + '><td>' + i + '</td>' +
+                '<td>' + handSimPct(opening.rate) + '</td>';
+            if (turn) html += '<td>' + handSimPct(turn.rate) + '</td>';
+            html += '</tr>';
+        }
+        return html;
+    }
+
+    function handSimCategoryRows(result) {
+        var html = '';
+        result.opening.categories.forEach(function (cat) {
+            html += '<tr>' +
+                '<td>' + escapeHtml(cat.name) + '</td>' +
+                '<td>' + handSimFormatInt(cat.deckCount) + '</td>' +
+                '<td>' + handSimNum(cat.opening.average) + '</td>' +
+                '<td>' + handSimPct(cat.opening.atLeastOneRate) + '</td>';
+            if (result.turn && cat.turn) {
+                html += '<td>' + handSimNum(cat.turn.average) + '</td>' +
+                    '<td>' + handSimPct(cat.turn.atLeastOneRate) + '</td>';
+            }
+            html += '</tr>';
+        });
+        return html;
+    }
+
+    function handSimColorLabel(color) {
+        return '<span class="hand-sim-color-dot hand-sim-color-' + color.key.toLowerCase() + '"></span>' +
+            escapeHtml(color.name);
+    }
+
+    function handSimColorRows(result) {
+        var html = '';
+        var minimums = result.landColors && result.landColors.minimums ? result.landColors.minimums : {};
+        (result.landColors ? result.landColors.colors : []).forEach(function (color) {
+            var min = minimums[color.key] || 0;
+            html += '<tr>' +
+                '<td>' + handSimColorLabel(color) + '</td>' +
+                '<td>' + (min > 0 ? min : '—') + '</td>' +
+                '<td>' + handSimFormatInt(color.deckCount) + '</td>' +
+                '<td>' + handSimNum(color.opening.average) + '</td>' +
+                '<td>' + handSimPct(color.opening.atLeastOneRate) + '</td>';
+            if (result.turn && color.turn) {
+                html += '<td>' + handSimNum(color.turn.average) + '</td>' +
+                    '<td>' + handSimPct(color.turn.atLeastOneRate) + '</td>';
+            }
+            html += '</tr>';
+        });
+        return html;
+    }
+
+    function handSimCardRows(result) {
+        var html = '';
+        result.cards.forEach(function (card) {
+            var roles = (card.roles && card.roles.length) ? card.roles.join(', ') : '—';
+            var landColors = (card.landColors && card.landColors.length) ? card.landColors.join('') : '—';
+            html += '<tr>' +
+                '<td class="hand-sim-card-name" title="' + escapeAttr(card.name) + '">' +
+                    escapeHtml(card.name) + '</td>' +
+                '<td class="hand-sim-card-colors" title="' + escapeAttr(landColors) + '">' +
+                    escapeHtml(landColors) + '</td>' +
+                '<td class="hand-sim-card-roles" title="' + escapeAttr(roles) + '">' +
+                    escapeHtml(roles) + '</td>' +
+                '<td>' + handSimFormatInt(card.quantity) + '</td>' +
+                '<td>' + handSimPct(card.opening.inclusionRate) + '</td>';
+            if (result.turn && card.turn) {
+                html += '<td>' + handSimPct(card.turn.inclusionRate) + '</td>';
+            }
+            html += '</tr>';
+        });
+        return html;
+    }
+
+    function renderHandSimResults(result) {
+        var box = $('#hand-sim-results');
+        if (!box) return;
+        if (!result || result.error) {
+            box.hidden = true;
+            return;
+        }
+
+        var timestamp = result.timestamp || handSimResultTimestamp || '';
+        var turnHead = result.turn
+            ? '<th>Turn 1 avg</th><th>Turn 1 &ge;1</th>'
+            : '';
+        var landTurnHead = result.turn ? '<th>After draw</th>' : '';
+
+        var landChips = '<span>Opening avg <strong>' + handSimNum(result.opening.averageLands) + '</strong></span>';
+        [1, 2, 3, 4].forEach(function (n) {
+            landChips += '<span>&ge;' + n + ' <strong>' +
+                handSimPct(handSimAtLeast(result.opening.lands, n)) + '</strong></span>';
+        });
+        if (result.turn) {
+            landChips += '<span>After draw avg <strong>' +
+                handSimNum(result.turn.averageLands) + '</strong></span>';
+        }
+
+        var mulliganChip = (result.mulligan.minLands > 0 || handSimHasColorMinimums(result.landColors ? result.landColors.minimums : {}))
+            ? '<span>Mulligan rate <strong>' + handSimPct(result.mulligan.rate) + '</strong></span>' +
+              '<span>Avg mulligans <strong>' +
+                handSimNum(result.mulligan.average) + '</strong></span>'
+            : '<span>Mulligans <strong>off</strong></span>';
+
+        var adjustmentNote = '';
+        if (handSimAdjustmentCount(result.adjustments)) {
+            adjustmentNote = '<div class="hand-sim-adjust-summary"><strong>Sandbox adjustments:</strong> ' +
+                escapeHtml(handSimAdjustmentText(result.adjustments)) + '</div>';
+        }
+
+        var tagRoles = '';
+        if (result.opening.categories.length) {
+            var tagNames = result.opening.categories.map(function (cat) { return cat.name; }).filter(function (name) {
+                return handSimDefaultRoles().map(handSimRoleKey).indexOf(handSimRoleKey(name)) === -1;
+            });
+            if (tagNames.length) {
+                tagRoles = '<p class="hand-sim-note">Tag roles included: ' +
+                    escapeHtml(tagNames.join(', ')) + '.</p>';
+            }
+        }
+
+        var html = '' +
+            '<div class="hand-sim-summary">' +
+                '<span><strong>' + handSimFormatInt(result.simulations) + '</strong> games</span>' +
+                '<span><strong>' + handSimFormatInt(result.poolSize) + '</strong> cards</span>' +
+                mulliganChip +
+                '<span>Seed <strong>' + result.seed + '</strong></span>' +
+                (timestamp ? '<span>Run <strong>' + escapeHtml(handSimDateTime(timestamp)) + '</strong></span>' : '') +
+            '</div>' +
+            '<div class="hand-sim-actions">' +
+                '<button type="button" id="hand-sim-export-html" class="btn-deck-action">Export HTML</button>' +
+                '<button type="button" id="hand-sim-export" class="btn-deck-action btn-secondary">Export land CSV</button>' +
+                '<button type="button" id="hand-sim-copy" class="btn-deck-action btn-secondary">Copy JSON</button>' +
+            '</div>' +
+            adjustmentNote +
+
+            '<div class="hand-sim-section">' +
+                '<h3>Land count</h3>' +
+                '<div class="hand-sim-kpis">' + landChips + '</div>' +
+                '<table class="hand-sim-table">' +
+                    '<thead><tr><th>Lands</th><th>Opening</th>' + landTurnHead + '</tr></thead>' +
+                    '<tbody>' + handSimLandRows(result) + '</tbody>' +
+                '</table>' +
+            '</div>' +
+
+            '<div class="hand-sim-section">' +
+                '<h3>Land colors</h3>' +
+                '<table class="hand-sim-table">' +
+                    '<thead><tr><th>Color</th><th>Min</th><th>Deck</th><th>Open avg</th><th>Open &ge;1</th>' +
+                        turnHead + '</tr></thead>' +
+                    '<tbody>' + handSimColorRows(result) + '</tbody>' +
+                '</table>' +
+                '<p class="hand-sim-note">Each land counts for every color it can produce. Any-color lands use the commander\'s colors. Color minimums also trigger mulligans.</p>' +
+            '</div>' +
+
+            '<div class="hand-sim-section">' +
+                '<h3>Roles</h3>' +
+                '<table class="hand-sim-table">' +
+                    '<thead><tr><th>Role</th><th>Deck</th><th>Open avg</th><th>Open &ge;1</th>' +
+                        turnHead + '</tr></thead>' +
+                    '<tbody>' + handSimCategoryRows(result) + '</tbody>' +
+                '</table>' +
+                '<p class="hand-sim-note">Uses the deck analysis role categories. A card can count in more than one role, so averages are not expected to sum to the hand size.</p>' +
+                tagRoles +
+            '</div>' +
+
+            '<div class="hand-sim-section">' +
+                '<h3>Land frequencies</h3>' +
+                '<div class="hand-sim-card-wrap">' +
+                    '<table class="hand-sim-table">' +
+                        '<thead><tr><th>Land</th><th>Colors</th><th>Roles</th><th>Qty</th><th>Opening</th>' +
+                            (result.turn ? '<th>After draw</th>' : '') + '</tr></thead>' +
+                        '<tbody>' + handSimCardRows(result) + '</tbody>' +
+                    '</table>' +
+                '</div>' +
+                '<p class="hand-sim-note">Only lands are shown — singleton non-land cards share essentially the same opening odds. Inclusion rate = share of games where at least one copy is in hand.</p>' +
+            '</div>';
+
+        box.innerHTML = html;
+        box.hidden = false;
+    }
+
+    function handSimExportCsv() {
+        if (!handSimResult) return;
+        var header = ['land', 'land_colors', 'roles', 'quantity', 'opening_inclusion_rate', 'opening_avg_copies'];
+        if (handSimResult.turn) {
+            header.push('after_turn_draw_inclusion_rate', 'after_turn_draw_avg_copies');
+        }
+        var lines = [header.join(',')];
+        handSimResult.cards.forEach(function (card) {
+            var roles = (card.roles && card.roles.length) ? card.roles.join('; ') : 'Core';
+            var landColors = (card.landColors && card.landColors.length) ? card.landColors.join('') : '';
+            var row = [
+                handSimCsvCell(card.name),
+                handSimCsvCell(landColors),
+                handSimCsvCell(roles),
+                card.quantity,
+                card.opening.inclusionRate.toFixed(6),
+                card.opening.averageCopies.toFixed(6)
+            ];
+            if (handSimResult.turn) {
+                row.push(card.turn.inclusionRate.toFixed(6), card.turn.averageCopies.toFixed(6));
+            }
+            lines.push(row.join(','));
+        });
+        var name = (deck.name || 'deck').replace(/[^a-zA-Z0-9]/g, '-').toLowerCase();
+        handSimDownload(name + '-land-frequencies.csv', lines.join('\n'), 'text/csv');
+        showToast('Land frequency dataset exported.');
+    }
+
+    function handSimCopyJson() {
+        if (!handSimResult) return;
+        copyTextToClipboard(JSON.stringify(handSimResult, null, 2), function () {
+            showToast('Simulation JSON copied.');
+        });
+    }
+
+    var HAND_SIM_REPORT_CSS = [
+        ':root{--bg:#0a0f16;--panel:#111a24;--line:rgba(255,255,255,.1);--text:#e6edf3;--dim:#8b98a5;--accent:#58a6ff;--gold:#f0c674;--green:#3fb950;}',
+        '*{box-sizing:border-box;}',
+        'body{margin:0;background:radial-gradient(circle at 12% 0%,rgba(88,166,255,.14),transparent 34rem),radial-gradient(circle at 88% 8%,rgba(240,198,116,.10),transparent 30rem),var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;line-height:1.5;}',
+        '.hs-page{max-width:1240px;margin:0 auto;padding:2rem 1.25rem 4rem;}',
+        '.hs-hero{position:relative;overflow:hidden;border:1px solid var(--line);border-radius:22px;padding:2.25rem 2rem;background:linear-gradient(135deg,rgba(88,166,255,.18),rgba(240,198,116,.06) 55%,rgba(17,26,36,.7));box-shadow:0 20px 60px rgba(0,0,0,.35);}',
+        '.hs-hero:after{content:"";position:absolute;right:-6rem;top:-9rem;width:26rem;height:26rem;border-radius:50%;background:radial-gradient(circle,rgba(88,166,255,.24),transparent 65%);pointer-events:none;}',
+        '.hs-kicker{font-size:.72rem;letter-spacing:.16em;text-transform:uppercase;color:var(--accent);font-weight:700;}',
+        '.hs-hero h1{margin:.35rem 0 .3rem;font-size:clamp(2rem,4vw,3.3rem);line-height:1.05;letter-spacing:-.03em;}',
+        '.hs-deck{font-size:1.25rem;font-weight:600;color:var(--gold);}',
+        '.hs-hero-meta{display:flex;flex-wrap:wrap;gap:.4rem 1.1rem;color:var(--dim);font-size:.85rem;margin-top:.85rem;}',
+        '.hs-hero-meta strong{color:var(--text);}',
+        '.hs-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:.8rem;margin:1.25rem 0 1.5rem;}',
+        '.hs-kpi{border:1px solid var(--line);border-radius:14px;background:rgba(17,26,36,.84);padding:.9rem 1rem;}',
+        '.hs-kpi .v{font-size:1.55rem;font-weight:700;letter-spacing:-.02em;}',
+        '.hs-kpi .l{font-size:.68rem;text-transform:uppercase;letter-spacing:.1em;color:var(--dim);margin-top:.2rem;}',
+        '.hs-panel{border:1px solid var(--line);border-radius:16px;background:rgba(17,26,36,.84);padding:1.15rem 1.25rem;margin-top:1rem;break-inside:avoid;}',
+        '.hs-panel h2{margin:0 0 .75rem;font-size:.85rem;text-transform:uppercase;letter-spacing:.12em;color:var(--dim);}',
+        '.hs-grid2{display:grid;grid-template-columns:1fr 1fr;gap:1.25rem;}',
+        '.hs-subhead{font-size:.72rem;text-transform:uppercase;letter-spacing:.08em;color:var(--dim);margin:0 0 .5rem;}',
+        '.hs-bars{display:grid;gap:.32rem;}',
+        '.hs-bar-row{display:grid;grid-template-columns:2.4rem 1fr 3.6rem;align-items:center;gap:.55rem;font-size:.78rem;}',
+        '.hs-bar-label{color:var(--dim);}',
+        '.hs-bar-track{height:.55rem;border-radius:999px;background:rgba(255,255,255,.07);overflow:hidden;}',
+        '.hs-bar-fill{height:100%;border-radius:999px;background:linear-gradient(90deg,var(--accent),#7bd7ff);}',
+        '.hs-bar-fill.gold{background:linear-gradient(90deg,var(--gold),#ffe6a6);}',
+        '.hs-bar-val{text-align:right;color:var(--text);font-variant-numeric:tabular-nums;}',
+        '.hs-table{width:100%;border-collapse:collapse;font-size:.82rem;}',
+        '.hs-table th{text-align:right;color:var(--dim);font-size:.64rem;text-transform:uppercase;letter-spacing:.08em;border-bottom:1px solid var(--line);padding:.45rem .4rem;font-weight:600;}',
+        '.hs-table td{text-align:right;padding:.38rem .4rem;border-bottom:1px solid rgba(255,255,255,.055);font-variant-numeric:tabular-nums;}',
+        '.hs-table th:first-child,.hs-table td:first-child{text-align:left;}',
+        '.hs-table tr:nth-child(even) td{background:rgba(255,255,255,.018);}',
+        '.hs-table .hs-name{font-weight:600;}',
+        '.hs-table .hs-roles{color:var(--dim);font-size:.74rem;}',
+        '.hs-pill{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:.1rem .4rem;color:var(--dim);font-size:.66rem;}',
+        '.hs-setup{display:flex;flex-wrap:wrap;gap:.45rem;}',
+        '.hs-setup span{border:1px solid var(--line);border-radius:999px;padding:.18rem .55rem;font-size:.74rem;color:var(--dim);}',
+        '.hs-setup strong{color:var(--text);font-weight:600;}',
+        '.hs-note{color:var(--dim);font-size:.75rem;margin:.55rem 0 0;}',
+        '.hs-history-row{display:flex;justify-content:space-between;gap:1rem;border-bottom:1px solid rgba(255,255,255,.06);padding:.45rem 0;font-size:.8rem;}',
+        '.hs-history-row:last-child{border-bottom:none;}',
+        '.hs-history-current{color:var(--gold);font-weight:700;}',
+        '.hs-footer{color:var(--dim);font-size:.72rem;text-align:center;margin-top:2rem;}',
+        '@media(max-width:800px){.hs-grid2{grid-template-columns:1fr;}.hs-page{padding:1rem .75rem 2.5rem;}.hs-hero{padding:1.5rem 1.25rem;}}',
+        '@media print{body{background:#fff;color:#111;}.hs-hero,.hs-panel,.hs-kpi{background:#fff;border-color:#ddd;box-shadow:none;}.hs-hero h1,.hs-deck{color:#111;}.hs-kicker{color:#0b5cad;}.hs-bar-track{background:#eee;}.hs-bar-fill{background:#0b5cad;}.hs-table th,.hs-table td{border-color:#ddd;}.hs-footer{color:#555;}}'
+    ].join('\n');
+
+    function handSimReportLandBars(dist) {
+        var html = '<div class="hs-bars">';
+        dist.forEach(function (row) {
+            var width = (row.rate * 100).toFixed(1);
+            var cls = row.value >= 2 && row.value <= 4 ? ' gold' : '';
+            html += '<div class="hs-bar-row">' +
+                '<span class="hs-bar-label">' + row.value + '</span>' +
+                '<div class="hs-bar-track"><div class="hs-bar-fill' + cls + '" style="width:' + width + '%"></div></div>' +
+                '<span class="hs-bar-val">' + handSimPct(row.rate) + '</span>' +
+            '</div>';
+        });
+        return html + '</div>';
+    }
+
+    function handSimReportCategoryRows(result) {
+        var html = '';
+        result.opening.categories.forEach(function (cat) {
+            html += '<tr>' +
+                '<td class="hs-name">' + escapeHtml(cat.name) + '</td>' +
+                '<td>' + handSimFormatInt(cat.deckCount) + '</td>' +
+                '<td>' + handSimNum(cat.opening.average) + '</td>' +
+                '<td>' + handSimPct(cat.opening.atLeastOneRate) + '</td>';
+            if (result.turn && cat.turn) {
+                html += '<td>' + handSimNum(cat.turn.average) + '</td>' +
+                    '<td>' + handSimPct(cat.turn.atLeastOneRate) + '</td>';
+            }
+            html += '</tr>';
+        });
+        return html;
+    }
+
+    function handSimReportColorRows(result) {
+        var html = '';
+        var minimums = result.landColors && result.landColors.minimums ? result.landColors.minimums : {};
+        (result.landColors ? result.landColors.colors : []).forEach(function (color) {
+            var min = minimums[color.key] || 0;
+            html += '<tr>' +
+                '<td class="hs-name">' + escapeHtml(color.name) + '</td>' +
+                '<td>' + (min > 0 ? min : '—') + '</td>' +
+                '<td>' + handSimFormatInt(color.deckCount) + '</td>' +
+                '<td>' + handSimNum(color.opening.average) + '</td>' +
+                '<td>' + handSimPct(color.opening.atLeastOneRate) + '</td>';
+            if (result.turn && color.turn) {
+                html += '<td>' + handSimNum(color.turn.average) + '</td>' +
+                    '<td>' + handSimPct(color.turn.atLeastOneRate) + '</td>';
+            }
+            html += '</tr>';
+        });
+        return html;
+    }
+
+    function handSimReportCardRows(result) {
+        var html = '';
+        result.cards.forEach(function (card) {
+            var roles = (card.roles && card.roles.length) ? card.roles.join(', ') : 'Core';
+            var landColors = (card.landColors && card.landColors.length) ? card.landColors.join('') : '—';
+            html += '<tr>' +
+                '<td class="hs-name">' + escapeHtml(card.name) + '</td>' +
+                '<td class="hs-roles">' + escapeHtml(landColors) + '</td>' +
+                '<td class="hs-roles">' + escapeHtml(roles) + '</td>' +
+                '<td>' + handSimFormatInt(card.quantity) + '</td>' +
+                '<td>' + handSimPct(card.opening.inclusionRate) + '</td>';
+            if (result.turn && card.turn) {
+                html += '<td>' + handSimPct(card.turn.inclusionRate) + '</td>';
+            }
+            html += '</tr>';
+        });
+        return html;
+    }
+
+    function handSimBuildHtml(result, meta) {
+        meta = meta || {};
+        var deckName = String(meta.deckName || (deck && deck.name) || 'Untitled deck');
+        var commander = meta.commander || (deck && deck.commander) || null;
+        var commanderName = commander && commander.name ? commander.name : 'No commander';
+        var history = Array.isArray(meta.history) ? meta.history : (handSimHistory || []);
+        var generatedAt = meta.generatedAt || new Date().toISOString();
+        var runAt = result.timestamp || generatedAt;
+        var turnHead = result.turn ? '<th>Turn 1 avg</th><th>Turn 1 &ge;1</th>' : '';
+        var turnPanel = result.turn
+            ? '<div><h3 class="hs-subhead">After turn 1 draw</h3>' +
+                handSimReportLandBars(result.turn.lands) + '</div>'
+            : '';
+        var historyRows = '';
+        history.forEach(function (run) {
+            var isCurrent = run.timestamp === runAt;
+            historyRows += '<div class="hs-history-row">' +
+                '<span>' + escapeHtml(handSimDateTime(run.timestamp)) + '</span>' +
+                '<span>' + handSimRunSummary(run) + '</span>' +
+                '<span class="' + (isCurrent ? 'hs-history-current' : 'hs-pill') + '">' +
+                    (isCurrent ? 'Current run' : 'Retained') + '</span>' +
+            '</div>';
+        });
+        var historyPanel = historyRows
+            ? '<section class="hs-panel"><h2>Retained runs</h2>' + historyRows + '</section>'
+            : '';
+
+        var defaultRoleKeys = handSimDefaultRoles().map(handSimRoleKey);
+        var tagRoleNames = result.opening.categories
+            .map(function (cat) { return cat.name; })
+            .filter(function (name) { return defaultRoleKeys.indexOf(handSimRoleKey(name)) === -1; });
+        var mulliganRule = result.mulligan.minLands > 0
+            ? 'Below ' + result.mulligan.minLands + ' lands'
+            : 'Off';
+        var colorMinimums = result.landColors ? result.landColors.minimums : {};
+        var colorMinParts = [];
+        HAND_SIM_COLORS.forEach(function (color) {
+            if (colorMinimums[color.key] > 0) {
+                colorMinParts.push(color.key + colorMinimums[color.key]);
+            }
+        });
+        var adjustmentText = handSimAdjustmentText(result.adjustments || []);
+        var setupPanel = '<section class="hs-panel"><h2>Simulation setup</h2><div class="hs-setup">' +
+            '<span>Games <strong>' + handSimFormatInt(result.simulations) + '</strong></span>' +
+            '<span>Seed <strong>' + result.seed + '</strong></span>' +
+            '<span>Mulligan <strong>' + mulliganRule + '</strong></span>' +
+            '<span>Color minimums <strong>' + (colorMinParts.length ? escapeHtml(colorMinParts.join(' ')) : 'None') + '</strong></span>' +
+            '<span>Max mulligans <strong>' + result.mulligan.maxMulligans + '</strong></span>' +
+            '<span>Free first <strong>' + (result.mulligan.freeMulligan ? 'Yes' : 'No') + '</strong></span>' +
+            '<span>Turn 1 draw <strong>' + (result.drawFirstTurn ? 'Yes' : 'No') + '</strong></span>' +
+            '<span>Tag roles <strong>' + (tagRoleNames.length ? escapeHtml(tagRoleNames.join(', ')) : 'None') + '</strong></span>' +
+            (adjustmentText ? '<span>Adjustments <strong>' + escapeHtml(adjustmentText) + '</strong></span>' : '') +
+        '</div></section>';
+
+        return '<!DOCTYPE html>\n<html lang="en">\n<head>\n' +
+            '<meta charset="utf-8">\n' +
+            '<meta name="viewport" content="width=device-width, initial-scale=1">\n' +
+            '<title>Hand Simulation — ' + escapeHtml(deckName) + '</title>\n' +
+            '<style>' + HAND_SIM_REPORT_CSS + '</style>\n' +
+            '</head>\n<body>\n<div class="hs-page">\n' +
+            '<header class="hs-hero">\n' +
+                '<div class="hs-kicker">MTG Search · Hand Simulator</div>\n' +
+                '<h1>Opening Hand Simulation</h1>\n' +
+                '<div class="hs-deck">' + escapeHtml(deckName) + '</div>\n' +
+                '<div class="hs-hero-meta">' +
+                    '<span>Commander <strong>' + escapeHtml(commanderName) + '</strong></span>' +
+                    '<span>Run <strong>' + escapeHtml(handSimDateTime(runAt)) + '</strong></span>' +
+                    '<span>Generated <strong>' + escapeHtml(handSimDateTime(generatedAt)) + '</strong></span>' +
+                    '<span>Seed <strong>' + result.seed + '</strong></span>' +
+                '</div>\n' +
+            '</header>\n' +
+            '<section class="hs-kpis">' +
+                '<div class="hs-kpi"><div class="v">' + handSimFormatInt(result.simulations) + '</div><div class="l">Simulated games</div></div>' +
+                '<div class="hs-kpi"><div class="v">' + handSimFormatInt(result.poolSize) + '</div><div class="l">Cards in library</div></div>' +
+                '<div class="hs-kpi"><div class="v">' + handSimNum(result.opening.averageLands) + '</div><div class="l">Opening lands</div></div>' +
+                '<div class="hs-kpi"><div class="v">' + (result.turn ? handSimNum(result.turn.averageLands) : '—') + '</div><div class="l">After turn 1 draw</div></div>' +
+                '<div class="hs-kpi"><div class="v">' + ((result.mulligan.minLands > 0 || handSimHasColorMinimums(colorMinimums)) ? handSimPct(result.mulligan.rate) : 'Off') + '</div><div class="l">Mulligan rate</div></div>' +
+                '<div class="hs-kpi"><div class="v">' + handSimNum(result.opening.averageHandSize) + '</div><div class="l">Opening hand size</div></div>' +
+            '</section>\n' +
+            setupPanel + '\n' +
+            '<section class="hs-panel"><h2>Land distribution</h2><div class="hs-grid2">' +
+                '<div><h3 class="hs-subhead">Opening hand</h3>' + handSimReportLandBars(result.opening.lands) + '</div>' +
+                turnPanel +
+            '</div></section>\n' +
+            '<section class="hs-panel"><h2>Land colors</h2>' +
+                '<table class="hs-table"><thead><tr><th>Color</th><th>Min</th><th>Deck</th><th>Open avg</th><th>Open &ge;1</th>' +
+                turnHead + '</tr></thead><tbody>' + handSimReportColorRows(result) + '</tbody></table>' +
+                '<p class="hs-note">Each land counts for every color it can produce. Any-color lands use the commander\'s colors; color minimums also trigger mulligans.</p>' +
+            '</section>\n' +
+            '<section class="hs-panel"><h2>Role categories</h2>' +
+                '<table class="hs-table"><thead><tr><th>Role</th><th>Deck</th><th>Open avg</th><th>Open &ge;1</th>' +
+                turnHead + '</tr></thead><tbody>' + handSimReportCategoryRows(result) + '</tbody></table>' +
+                '<p class="hs-note">Roles use the deck analysis categories; cards may count in more than one role. Tag roles are included when selected.</p>' +
+            '</section>\n' +
+            '<section class="hs-panel"><h2>Land frequencies</h2>' +
+                '<table class="hs-table"><thead><tr><th>Land</th><th>Colors</th><th>Roles</th><th>Qty</th><th>Opening</th>' +
+                (result.turn ? '<th>After draw</th>' : '') + '</tr></thead><tbody>' +
+                handSimReportCardRows(result) + '</tbody></table>' +
+                '<p class="hs-note">Only lands are shown; singleton non-land cards share essentially the same opening odds.</p>' +
+            '</section>\n' +
+            historyPanel +
+            '<footer class="hs-footer">Generated by MTG Search Hand Simulator · ' +
+                escapeHtml(handSimDateTime(generatedAt)) + '</footer>\n' +
+            '</div>\n</body>\n</html>';
+    }
+
+    function handSimExportHtml(runResult, run) {
+        var result = runResult || handSimResult;
+        if (!result) return;
+        var generatedAt = new Date().toISOString();
+        var html = handSimBuildHtml(result, {
+            deckName: (run && run.deckName) || deck.name || 'Untitled deck',
+            commander: run && run.commanderName ? { name: run.commanderName } : deck.commander,
+            history: handSimHistory,
+            generatedAt: generatedAt
+        });
+        var name = ((run && run.deckName) || deck.name || 'deck')
+            .replace(/[^a-zA-Z0-9]/g, '-').toLowerCase();
+        var stamp = handSimDateTime(result.timestamp || generatedAt)
+            .replace(/[^0-9]/g, '');
+        handSimDownload(name + '-hand-sim-' + stamp + '.html', html, 'text/html');
+        showToast('Simulation report exported.');
+    }
+
+    function runHandSimulation() {
+        if (handSimRunning) return;
+        handSimSyncHistoryForDeck();
+        renderHandSimTagRoles();
+        var status = $('#hand-sim-status');
+        var results = $('#hand-sim-results');
+        var options = handSimCurrentOptions();
+        if (!options) return;
+        var deckKeyAtStart = handSimStorageKey();
+
+        if (options.keep !== handSimKeepLimit) {
+            handSimKeepLimit = options.keep;
+            handSimTrimHistory();
+            handSimPersist();
+            renderHandSimHistory();
+        }
+
+        handSimRunning = true;
+        if (results) results.hidden = true;
+        if (status) {
+            status.textContent = 'Preparing deck roles…';
+            status.className = 'hand-sim-status';
+        }
+
+        handSimEnsureRoles(function () {
+            if (handSimStorageKey() !== deckKeyAtStart) {
+                handSimRunning = false;
+                return;
+            }
+            if (status) {
+                status.textContent = 'Simulating ' + handSimFormatInt(options.simulations) + ' games…';
+                status.className = 'hand-sim-status';
+            }
+
+            // Let the browser paint the status before a large synchronous run.
+            setTimeout(function () {
+                var result;
+                var validation = handSimValidateAdjustments();
+                if (validation.errors.length) {
+                    handSimRunning = false;
+                    if (status) {
+                        status.textContent = validation.errors.join(' ');
+                        status.className = 'hand-sim-status error';
+                    }
+                    renderHandSimAdjustments();
+                    return;
+                }
+                var adjustedDeck = validation.effective;
+                if (!adjustedDeck.cards.length) {
+                    handSimRunning = false;
+                    if (status) {
+                        status.textContent = 'No cards remain after applying the sandbox adjustments.';
+                        status.className = 'hand-sim-status error';
+                    }
+                    return;
+                }
+                try {
+                    result = simulateHands(adjustedDeck, options);
+                } catch (err) {
+                    handSimRunning = false;
+                    if (status) {
+                        status.textContent = 'Simulation failed: ' + (err && err.message ? err.message : 'unknown error');
+                        status.className = 'hand-sim-status error';
+                    }
+                    return;
+                }
+                if (result && result.error) {
+                    handSimRunning = false;
+                    if (status) {
+                        status.textContent = result.error;
+                        status.className = 'hand-sim-status error';
+                    }
+                    return;
+                }
+                result.adjustments = options.adjustments;
+                handSimResult = result;
+                handSimResultSignature = handSimSignature(deck);
+                handSimResultOptionSignature = handSimOptionsSignature(options);
+                handSimAddRun(result, options);
+                handSimResultTimestamp = result.timestamp;
+                if (status) {
+                    status.textContent = 'Simulated ' + handSimFormatInt(result.simulations) +
+                        ' games. Saved to this deck\'s run history.';
+                    status.className = 'hand-sim-status ok';
+                }
+                renderHandSimResults(result);
+                handSimRunning = false;
+            }, 20);
+        });
+    }
+
+    function updateHandSimStale() {
+        if (!handSimResult) return;
+        var status = $('#hand-sim-status');
+        if (!status) return;
+        var deckChanged = handSimSignature(deck) !== handSimResultSignature;
+        var optionsChanged = handSimOptionsSignature(handSimCurrentOptions()) !== handSimResultOptionSignature;
+        if (deckChanged || optionsChanged) {
+            status.textContent = (deckChanged ? 'Deck' : 'Simulation options') +
+                ' changed since this run — run the simulation again to refresh.';
+            status.className = 'hand-sim-status stale';
+        }
+    }
+
+    function refreshHandSimDeckInputs() {
+        var historyChanged = handSimSyncHistoryForDeck();
+        renderHandSimTagRoles();
+        renderHandSimAdjustments();
+        if (historyChanged) renderHandSimHistory();
+    }
+
+    function resetHandSimResults() {
+        handSimResult = null;
+        handSimResultSignature = '';
+        handSimResultOptionSignature = '';
+        handSimResultTimestamp = '';
+        handSimSelectedRunId = null;
+        var box = $('#hand-sim-results');
+        if (box) {
+            box.hidden = true;
+            box.innerHTML = '';
+        }
+        var status = $('#hand-sim-status');
+        if (status) {
+            status.textContent = '';
+            status.className = 'hand-sim-status';
+        }
+    }
+
+    function initHandSimDeckAutocomplete(inputId, listId, onSelect) {
+        var input = $('#' + inputId);
+        var list = $('#' + listId);
+        if (!input || !list) return;
+
+        function close() {
+            list.hidden = true;
+            list.innerHTML = '';
+        }
+
+        input.addEventListener('input', function () {
+            var query = input.value.trim().toLowerCase();
+            if (!query) { close(); return; }
+            var matches = (deck.cards || []).filter(function (card) {
+                return String(card.name || '').toLowerCase().indexOf(query) !== -1;
+            }).slice(0, 20);
+            if (!matches.length) { close(); return; }
+            list.innerHTML = matches.map(function (card) {
+                var qty = parseInt(card.quantity, 10) || 1;
+                return '<li data-name="' + escapeAttr(card.name) + '">' +
+                    escapeHtml(card.name) +
+                    ' <span class="hand-sim-autocomplete-qty">x' + qty + '</span></li>';
+            }).join('');
+            list.hidden = false;
+        });
+
+        input.addEventListener('blur', function () {
+            setTimeout(close, 150);
+        });
+
+        list.addEventListener('click', function (e) {
+            var item = e.target && e.target.closest ? e.target.closest('li[data-name]') : null;
+            if (!item) return;
+            var name = item.getAttribute('data-name');
+            var card = null;
+            (deck.cards || []).forEach(function (c) {
+                if (String(c.name || '').toLowerCase() === name.toLowerCase()) card = c;
+            });
+            if (!card) return;
+            input.value = '';
+            close();
+            onSelect(card);
+        });
+    }
+
+    function resolveHandSimDropCard(dataTransfer, callback) {
+        function fromMove(payload) {
+            var card = null;
+            if (payload.uuid) {
+                card = (deck.cards || []).find(function (c) { return c.uuid === payload.uuid; }) || null;
+            }
+            if (!card && payload.cardName) {
+                card = (deck.cards || []).find(function (c) {
+                    return String(c.name || '').toLowerCase() === String(payload.cardName).toLowerCase();
+                }) || null;
+            }
+            if (card) { callback(card, null); return; }
+            if (payload.setCode && payload.number) {
+                lookupCardBySetNumber(payload.setCode, payload.number, callback);
+                return;
+            }
+            callback(null, 'Could not identify a card from that drop.');
+        }
+
+        var moveData = dataTransfer.getData('application/mtg-card-move');
+        if (moveData) {
+            try {
+                fromMove(JSON.parse(moveData));
+                return;
+            } catch (e) { /* fall through */ }
+        }
+
+        var mtgData = dataTransfer.getData('application/mtg-card');
+        if (mtgData) {
+            try {
+                var parsed = JSON.parse(mtgData);
+                if (parsed.setCode && parsed.number) {
+                    lookupCardBySetNumber(parsed.setCode, parsed.number, callback);
+                    return;
+                }
+                if (parsed.name) {
+                    lookupCardByName(parsed.name, callback);
+                    return;
+                }
+            } catch (e) { /* fall through */ }
+        }
+
+        var scryfallId = _extractScryfallIdFromTransfer(dataTransfer);
+        if (scryfallId) {
+            lookupCardByScryfallId(scryfallId, callback,
+                _extractCardNameFromTransfer(dataTransfer));
+            return;
+        }
+
+        var name = _extractCardNameFromTransfer(dataTransfer);
+        if (name) {
+            lookupCardByName(name, callback);
+            return;
+        }
+        callback(null, 'Could not identify a card from that drop.');
+    }
+
+    function initHandSimDropZones() {
+        function bind(zoneId, qtyId, addCard) {
+            var zone = $('#' + zoneId);
+            if (!zone) return;
+            setupDropZone(zone, function (onComplete) {
+                return function (dataTransfer) {
+                    var qtyInput = $(qtyId);
+                    var qty = qtyInput ? (parseInt(qtyInput.value, 10) || 1) : 1;
+                    resolveHandSimDropCard(dataTransfer, function (card, err) {
+                        if (err) {
+                            showToast(err);
+                            onComplete({ skipped: true });
+                            return;
+                        }
+                        addCard(card, qty);
+                        onComplete({ skipped: true });
+                    });
+                };
+            });
+        }
+        bind('hand-sim-added-zone', '#hand-sim-add-qty', handSimAddAddedCard);
+        bind('hand-sim-removed-zone', '#hand-sim-remove-qty', handSimAddRemovedCard);
+    }
+
+    function initHandSim() {
+        var form = $('#hand-sim-form');
+        if (!form) return;
+        form.addEventListener('submit', function (e) {
+            e.preventDefault();
+            runHandSimulation();
+        });
+        form.addEventListener('change', function (e) {
+            if (e.target && e.target.id !== 'hand-sim-keep') updateHandSimStale();
+        });
+
+        var results = $('#hand-sim-results');
+        if (results) {
+            // Results HTML is replaced after each run, so delegate the clicks.
+            results.addEventListener('click', function (e) {
+                if (!e.target) return;
+                if (e.target.id === 'hand-sim-export-html') handSimExportHtml(handSimResult);
+                if (e.target.id === 'hand-sim-export') handSimExportCsv();
+                if (e.target.id === 'hand-sim-copy') handSimCopyJson();
+            });
+        }
+
+        var tagList = $('#hand-sim-tag-role-list');
+        if (tagList) {
+            tagList.addEventListener('change', function (e) {
+                if (!e.target || !e.target.classList || !e.target.classList.contains('hand-sim-tag-cb')) return;
+                var name = e.target.getAttribute('data-tag') || '';
+                handSimTagSelection[handSimRoleKey(name)] = !!e.target.checked;
+                updateHandSimStale();
+            });
+        }
+
+        function bindAdjustmentList(listId) {
+            var list = $('#' + listId);
+            if (!list) return;
+            list.addEventListener('click', function (e) {
+                if (!e.target || e.target.getAttribute('data-action') !== 'remove') return;
+                var row = e.target.closest ? e.target.closest('.hand-sim-adjust-row') : null;
+                if (!row) return;
+                var kind = row.getAttribute('data-list');
+                var key = row.getAttribute('data-key');
+                if (kind === 'added') {
+                    handSimAddedCards = handSimAddedCards.filter(function (adj) {
+                        return String(adj.name).toLowerCase() !== key;
+                    });
+                } else {
+                    handSimRemovedCards = handSimRemovedCards.filter(function (adj) {
+                        return String(adj.name).toLowerCase() !== key;
+                    });
+                }
+                renderHandSimAdjustments();
+                updateHandSimStale();
+            });
+            list.addEventListener('change', function (e) {
+                if (!e.target || !e.target.classList ||
+                        !e.target.classList.contains('hand-sim-adjust-qty-input')) return;
+                var row = e.target.closest ? e.target.closest('.hand-sim-adjust-row') : null;
+                if (!row) return;
+                var kind = row.getAttribute('data-list');
+                var key = row.getAttribute('data-key');
+                var items = kind === 'added' ? handSimAddedCards : handSimRemovedCards;
+                var adj = handSimFindAdjustment(items, key);
+                if (!adj) return;
+                var max = kind === 'added'
+                    ? handSimAddedMax(adj.card)
+                    : Math.max(1, handSimBaseQuantity(adj.name));
+                var qty = handSimClampInt(e.target.value, 1, 1, max);
+                adj.quantity = qty;
+                e.target.value = String(qty);
+                renderHandSimAdjustments();
+                updateHandSimStale();
+            });
+        }
+        bindAdjustmentList('hand-sim-added-list');
+        bindAdjustmentList('hand-sim-removed-list');
+
+        var adjustReset = $('#hand-sim-adjust-reset');
+        if (adjustReset) adjustReset.addEventListener('click', handSimResetAdjustments);
+
+        var addBtn = $('#hand-sim-add-btn');
+        if (addBtn) {
+            addBtn.addEventListener('click', function () {
+                var input = $('#hand-sim-add-input');
+                var name = input ? input.value.trim() : '';
+                var qty = parseInt($('#hand-sim-add-qty').value, 10) || 1;
+                if (!name) return;
+                lookupCardByName(name, function (card, err) {
+                    if (err) { showToast(err); return; }
+                    if (input) input.value = '';
+                    handSimAddAddedCard(card, qty);
+                });
+            });
+        }
+        initToolAutocomplete('hand-sim-add-input', 'hand-sim-add-autocomplete', {
+            onSelect: function (card) {
+                var qty = parseInt($('#hand-sim-add-qty').value, 10) || 1;
+                var input = $('#hand-sim-add-input');
+                lookupCardBySetNumber(card.setCode, card.number, function (full, err) {
+                    if (err) { showToast(err); return; }
+                    if (input) input.value = '';
+                    handSimAddAddedCard(full, qty);
+                });
+            }
+        });
+
+        var removeBtn = $('#hand-sim-remove-btn');
+        if (removeBtn) {
+            removeBtn.addEventListener('click', function () {
+                var input = $('#hand-sim-remove-input');
+                var name = input ? input.value.trim() : '';
+                var qty = parseInt($('#hand-sim-remove-qty').value, 10) || 1;
+                if (!name) return;
+                var card = null;
+                (deck.cards || []).forEach(function (c) {
+                    if (String(c.name || '').toLowerCase() === name.toLowerCase()) card = c;
+                });
+                if (!card) { showToast('Card is not in this deck.'); return; }
+                if (input) input.value = '';
+                handSimAddRemovedCard(card, qty);
+            });
+        }
+        initHandSimDeckAutocomplete('hand-sim-remove-input', 'hand-sim-remove-autocomplete', function (card) {
+            var qty = parseInt($('#hand-sim-remove-qty').value, 10) || 1;
+            handSimAddRemovedCard(card, qty);
+        });
+
+        var addInput = $('#hand-sim-add-input');
+        if (addInput) {
+            addInput.addEventListener('keydown', function (e) {
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    if (addBtn) addBtn.click();
+                }
+            });
+        }
+        var removeInput = $('#hand-sim-remove-input');
+        if (removeInput) {
+            removeInput.addEventListener('keydown', function (e) {
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    if (removeBtn) removeBtn.click();
+                }
+            });
+        }
+
+        var keepInput = $('#hand-sim-keep');
+        if (keepInput) {
+            keepInput.addEventListener('change', function () {
+                handSimSyncHistoryForDeck();
+                handSimKeepLimit = handSimClampInt(keepInput.value, HAND_SIM_DEFAULT_KEEP, 1, 50);
+                keepInput.value = String(handSimKeepLimit);
+                handSimTrimHistory();
+                handSimPersist();
+                renderHandSimHistory();
+            });
+        }
+
+        var historyList = $('#hand-sim-history-list');
+        if (historyList) {
+            historyList.addEventListener('click', function (e) {
+                if (!e.target) return;
+                var row = e.target.closest ? e.target.closest('.hand-sim-history-row') : null;
+                if (!row) return;
+                var id = row.getAttribute('data-run-id');
+                var action = e.target.getAttribute('data-action');
+                if (action === 'view') handSimViewRun(id);
+                if (action === 'html') {
+                    var run = handSimFindRun(id);
+                    if (run) handSimExportHtml(run.result, run);
+                }
+                if (action === 'delete') handSimDeleteRun(id);
+            });
+        }
+
+        var clearHistory = $('#hand-sim-history-clear');
+        if (clearHistory) clearHistory.addEventListener('click', handSimClearHistory);
+
+        var minLands = $('#hand-sim-min-lands');
+        var maxMull = $('#hand-sim-max-mull');
+        function updateMulliganControls() {
+            if (!maxMull || !minLands) return;
+            var landRule = parseInt(minLands.value, 10) > 0;
+            var colorRule = handSimHasColorMinimums(handSimColorMinimumsFromControls());
+            maxMull.disabled = !(landRule || colorRule);
+        }
+        if (minLands && maxMull) {
+            minLands.addEventListener('change', updateMulliganControls);
+            HAND_SIM_COLORS.forEach(function (color) {
+                var input = $('#hand-sim-min-' + color.key.toLowerCase());
+                if (input) input.addEventListener('change', updateMulliganControls);
+            });
+            updateMulliganControls();
+        }
+
+        handSimSyncHistoryForDeck();
+        renderHandSimTagRoles();
+        renderHandSimAdjustments();
+        renderHandSimHistory();
+        initHandSimDropZones();
+    }
+
     /* ─── Generic Autocomplete (shared by all autocomplete inputs) ─── */
     function initToolAutocomplete(inputId, listId, options) {
         options = options || {};
@@ -4771,6 +8158,7 @@
 
         var input = document.getElementById(inputId);
         var list = document.getElementById(listId);
+        if (!input) return;
 
         // Create list element if it doesn't exist (e.g. deck name search)
         if (!list) {
@@ -4778,9 +8166,9 @@
             list.id = listId;
             list.className = 'autocomplete-list';
             list.hidden = true;
-            input.parentNode.appendChild(list);
+            if (input.parentNode) input.parentNode.appendChild(list);
+            else return;
         }
-        if (!input) return;
 
         var timer = null;
         var selectedIndex = -1;
@@ -5852,6 +9240,8 @@
         initSectionManagement();
         initGuideline();
         initHistoryTab();
+        initHandSim();
+        initPowerPanel();
 
         // Read config from Flask session
         if (window._mtgConfig) {

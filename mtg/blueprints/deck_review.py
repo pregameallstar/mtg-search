@@ -89,8 +89,8 @@ def _page_brief_data(deck: dict) -> dict:
     return {
         key: brief[key]
         for key in (
-            "archetype", "themes", "win_plans", "constraints",
-            "must_keep", "avoid",
+            "archetype", "themes", "win_plans", "commander_role",
+            "plan_cards", "constraints", "must_keep", "avoid",
         )
         if brief.get(key)
     }

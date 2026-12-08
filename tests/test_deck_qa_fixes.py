@@ -345,3 +345,179 @@ def test_review_cache_expires_stale_terminal_jobs(clean_review_cache):
                         createdAt="2000-01-01T00:00:00+00:00")
     review_cache.create_job()
     assert review_cache.get(job_id) is None
+
+
+# --------------------------------------------------------------------------- #
+# Power intent persistence (builder -> /api/deck/brief)
+# --------------------------------------------------------------------------- #
+
+def test_deck_brief_endpoint_persists_intent_without_touching_cards(client, tmp_path):
+    assert client.post("/api/deck/save", json=_deck()).get_json()["success"] is True
+    path = tmp_path / "decks" / "Deck_A.json"
+    before = json.loads(path.read_text())
+
+    response = client.post("/api/deck/brief", json={
+        "name": "Deck A",
+        "brief": {
+            "version": 1,
+            "archetype": "combo",
+            "win_plans": ["combo"],
+            "commander_role": "engine",
+            "plan_cards": ["Sol Ring"],
+        },
+        "baseBriefUpdatedAt": "",
+    })
+    assert response.status_code == 200
+    payload = response.get_json()
+    assert payload["success"] is True
+    assert payload["brief"]["commander_role"] == "engine"
+    assert payload["briefUpdatedAt"]
+
+    after = json.loads(path.read_text())
+    assert after["deckBrief"]["archetype"] == "combo"
+    assert after["deckBrief"]["plan_cards"] == ["Sol Ring"]
+    assert after["cards"] == before["cards"]
+    assert after["commander"] == before["commander"]
+
+
+def test_deck_brief_endpoint_uses_timestamp_as_conflict_token(client):
+    client.post("/api/deck/save", json=_deck())
+    first = client.post("/api/deck/brief", json={
+        "name": "Deck A",
+        "brief": {"version": 1, "archetype": "control", "win_plans": ["combat"]},
+        "baseBriefUpdatedAt": "",
+    }).get_json()
+    token = first["briefUpdatedAt"]
+    assert token
+
+    stale = client.post("/api/deck/brief", json={
+        "name": "Deck A",
+        "brief": {"version": 1, "archetype": "aggro", "win_plans": ["combat"]},
+        "baseBriefUpdatedAt": "",
+    })
+    assert stale.status_code == 409
+    assert stale.get_json()["code"] == "conflict"
+
+    fresh = client.post("/api/deck/brief", json={
+        "name": "Deck A",
+        "brief": {"version": 1, "archetype": "aggro", "win_plans": ["combat"]},
+        "baseBriefUpdatedAt": token,
+    })
+    assert fresh.status_code == 200
+
+
+def test_deck_brief_endpoint_validation_and_missing_deck(client):
+    assert client.post("/api/deck/brief", json={}).status_code == 400
+    assert client.post("/api/deck/brief", json={"name": "Deck A"}).status_code == 400
+    missing = client.post("/api/deck/brief", json={
+        "name": "Missing",
+        "brief": {"version": 1, "archetype": "combo"},
+    })
+    assert missing.status_code == 404
+
+
+# --------------------------------------------------------------------------- #
+# Latest goldfish run (replace-only, no history)
+# --------------------------------------------------------------------------- #
+
+def _goldfish(seed=1, signature="sig-1"):
+    return {
+        "signature": signature,
+        "result": {"simulations": 2000, "turns": 8, "seed": seed},
+    }
+
+
+def test_deck_goldfish_endpoint_saves_and_replaces(client, tmp_path):
+    assert client.post("/api/deck/save", json=_deck()).get_json()["success"] is True
+    path = tmp_path / "decks" / "Deck_A.json"
+
+    first = client.post("/api/deck/goldfish", json={
+        "name": "Deck A",
+        "goldfish": _goldfish(seed=1),
+    })
+    assert first.status_code == 200
+    saved = json.loads(path.read_text())
+    assert saved["goldfish"]["signature"] == "sig-1"
+    assert saved["goldfish"]["result"]["seed"] == 1
+    assert saved["goldfish"]["updatedAt"]
+
+    second = client.post("/api/deck/goldfish", json={
+        "name": "Deck A",
+        "goldfish": _goldfish(seed=2, signature="sig-2"),
+    })
+    assert second.status_code == 200
+    saved = json.loads(path.read_text())
+    assert saved["goldfish"]["signature"] == "sig-2"
+    assert saved["goldfish"]["result"]["seed"] == 2
+    assert "goldfishHistory" not in saved
+
+
+def test_deck_goldfish_endpoint_clear_and_validation(client, tmp_path):
+    client.post("/api/deck/save", json=_deck())
+    client.post("/api/deck/goldfish", json={
+        "name": "Deck A",
+        "goldfish": _goldfish(),
+    })
+    cleared = client.post("/api/deck/goldfish", json={
+        "name": "Deck A",
+        "goldfish": None,
+    })
+    assert cleared.status_code == 200
+    saved = json.loads((tmp_path / "decks" / "Deck_A.json").read_text())
+    assert "goldfish" not in saved
+
+    assert client.post("/api/deck/goldfish", json={}).status_code == 400
+    assert client.post("/api/deck/goldfish", json={"name": "Deck A"}).status_code == 400
+    assert client.post("/api/deck/goldfish", json={
+        "name": "Deck A", "goldfish": {"result": "nope"},
+    }).status_code == 400
+    missing = client.post("/api/deck/goldfish", json={
+        "name": "Missing", "goldfish": _goldfish(),
+    })
+    assert missing.status_code == 404
+
+
+def test_full_deck_save_preserves_the_saved_goldfish(client, tmp_path):
+    client.post("/api/deck/save", json=_deck())
+    client.post("/api/deck/goldfish", json={
+        "name": "Deck A",
+        "goldfish": _goldfish(seed=3, signature="current"),
+    })
+    stale = _deck()
+    stale["goldfish"] = _goldfish(seed=99, signature="stale")
+    assert client.post("/api/deck/save", json=stale).status_code == 200
+    saved = json.loads((tmp_path / "decks" / "Deck_A.json").read_text())
+    assert saved["goldfish"]["signature"] == "current"
+    assert saved["goldfish"]["result"]["seed"] == 3
+
+
+def test_goldfish_run_does_not_change_the_deck_save_hash(client):
+    first = client.post("/api/deck/save", json=_deck()).get_json()["hash"]
+    client.post("/api/deck/goldfish", json={
+        "name": "Deck A",
+        "goldfish": _goldfish(),
+    })
+    listed = client.get("/api/deck/list").get_json()[0]
+    assert listed["_contentHash"] == first
+
+
+def test_version_snapshot_omits_the_goldfish(tmp_path):
+    deck = _deck()
+    deck["goldfish"] = _goldfish()
+    directory = str(tmp_path / "versions")
+    filename, reason = write_version(directory, deck, force=True)
+    assert reason == "created"
+    payload = json.loads((tmp_path / "versions" / filename).read_text())
+    assert "goldfish" not in payload["snapshot"]
+
+
+def test_deck_goldfish_keeps_a_long_deck_signature(client, tmp_path):
+    client.post("/api/deck/save", json=_deck())
+    signature = "x" * 6000
+    response = client.post("/api/deck/goldfish", json={
+        "name": "Deck A",
+        "goldfish": {"signature": signature, "result": {"simulations": 1}},
+    })
+    assert response.status_code == 200
+    saved = json.loads((tmp_path / "decks" / "Deck_A.json").read_text())
+    assert saved["goldfish"]["signature"] == signature

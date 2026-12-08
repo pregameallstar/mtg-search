@@ -226,6 +226,45 @@ def test_review_brief_is_persisted_with_deck(client, tmp_path, monkeypatch):
     assert result["options"]["brief"] == "Squirrel tribal. Rule 0: max 2 board wipes."
 
 
+def test_review_brief_data_persists_power_intent(client, tmp_path, monkeypatch):
+    monkeypatch.setattr(review_bp, "DECKS_DIR", str(tmp_path))
+    write_json_atomic(tmp_path / "Review_Test.json", _deck())
+    response = client.post("/api/deck/review/run", json={
+        "name": "Review Test",
+        "options": {"use_llm": False},
+        "briefData": {
+            "version": 1,
+            "archetype": "combo",
+            "win_plans": ["combo"],
+            "commander_role": "engine",
+            "plan_cards": ["Rhystic Study"],
+        },
+    })
+    job_id = response.get_json()["jobId"]
+    _wait_for_job(client, job_id)
+    saved = json.loads((tmp_path / "Review_Test.json").read_text())
+    assert saved["deckBrief"]["archetype"] == "combo"
+    assert saved["deckBrief"]["commander_role"] == "engine"
+    assert saved["deckBrief"]["plan_cards"] == ["Rhystic Study"]
+
+
+def test_review_page_prefills_power_intent(client, tmp_path, monkeypatch):
+    monkeypatch.setattr(review_bp, "DECKS_DIR", str(tmp_path))
+    deck = _deck()
+    deck["deckBrief"] = {
+        "version": 1,
+        "archetype": "combo",
+        "win_plans": ["combo"],
+        "commander_role": "engine",
+        "plan_cards": ["Rhystic Study"],
+    }
+    write_json_atomic(tmp_path / "Review_Test.json", deck)
+    response = client.get("/deck-review?deck=Review%20Test")
+    assert response.status_code == 200
+    assert b'"commander_role"' in response.data
+    assert b'"plan_cards"' in response.data
+
+
 def test_review_page_prefills_brief_from_deck(client, tmp_path, monkeypatch):
     monkeypatch.setattr(review_bp, "DECKS_DIR", str(tmp_path))
     deck = _deck()

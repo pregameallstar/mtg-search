@@ -370,9 +370,26 @@ predefined tags, stored in `decks/_tags.json`).
 **JS architecture (`deck-builder.js`):**
 - `Deck` constructor + prototype — the data model.
 - `classifyCard()` — regex-based Lands/Ramp/Removal/Draw/Core auto-classification.
-- Embedded tools in a 5-tab left panel: **Search** (`/api/search` JSON),
+- `simulateHands()` — pure, seeded Monte Carlo opening-hand simulator (London
+  mulligans, optional first-turn draw, land/role stats, land-color breakdown and
+  per-color mulligan minimums). Categories come from the server's default
+  deck-analysis roles plus user-selected deck tags.
+- `simulateTurns()` — pure, seeded mana-only goldfish (turns 1–N): land drops,
+  per-color availability, tapped-land sequencing, commander castability, the
+  declared plan coming online, fast starts, and color screw. It never models
+  opponents or spell value, so its cast turns are an optimistic bound.
+- Power tab — intent checklist (the guardrail from `intent_status()`), radar,
+  axes table, and provenance badges. "Run goldfish" posts the `simulateTurns`
+  result to `/api/deck/analyze` as `options.sim` and re-renders `powerProfile`.
+- Hand Sim sandbox adjustments clone the main deck, with separate added/removed
+  card lists, drag-and-drop or search entry, quantity controls, and 100-card
+  validation, so they never modify the real deck. Run history is stored per deck
+  in `localStorage` (5 runs by default, user-configurable), with CSV/JSON and
+  presentation-style HTML report export.
+- Embedded tools in the left panel: **Search** (`/api/search` JSON),
   **Similarity** (scrapes `/card/.../similar`, takes `grids[1]`), **Commander Eval**
-  (iframe of `.../eval?embed=1`), **Templates** (via `/api/template/list`).
+  (iframe of `.../eval?embed=1`), **Templates** (via `/api/template/list`), and
+  **Hand Sim** (client-side simulation with CSV/JSON export).
 - Autosave: 600ms debounce + `sendBeacon` on `beforeunload`/`visibilitychange`.
 - Load: synchronous XHR to `/api/deck/list`, linear search by name.
 - Card hover preview (250ms delay, 400×560px).
@@ -383,6 +400,28 @@ predefined tags, stored in `decks/_tags.json`).
 **Known dead/stale JS:** `STORAGE_PREFIX` and `activePopoverCard`. The tag
 popover is duplicated twice (main deck + custom sections); the tag filter bar is
 now wired into `renderSections`/`renderAll`.
+
+### 6.4.1 Power Profile — `mtg/power_profile.py` + `/api/deck/analyze`
+
+Advisory, not official. `build_power_profile(audit, brief, sim=…)` returns six
+axes (Speed, Consistency, Interaction, Engine, Resilience, Warp), each with a
+value, `source` (`measured` / `simulated` / `declared` / `needs_input` /
+`needs_sim`), a provisional bracket median, and a delta. `Warp` is a caution
+axis: higher means more table-warping, not better.
+
+The intent guardrail lives in `mtg.deck_brief.intent_status()`: `win_plans`,
+`commander_role`, and `archetype` are required; `plan_cards` is optional. The
+profile never invents intent — a missing required field leaves its dependent
+axes blank and `readiness.complete` false. `/api/deck/analyze` accepts
+`options.sim` (the `simulateTurns` result) and returns `intent` plus
+`powerProfile` alongside the audit.
+
+The latest goldfish is saved on the deck as `goldfish: {signature, updatedAt,
+result}` by `POST /api/deck/goldfish`. A new run replaces it; there is no
+history. The field is excluded from version snapshots and from the
+optimistic-concurrency hash, and the full-deck save preserves the on-disk copy.
+The client compares `signature` (decklist + plan cards + commander role) before
+feeding a saved run back into the profile.
 
 ### 6.5 Card Templates — `mtg/blueprints/templates_bp.py` (60 loc)
 
@@ -502,7 +541,9 @@ and `list_decks`/`get_deck` for saved-deck inspection.
 Runs `stdio` (default) or `--transport sse --port 8765`. HTTP transports keep
 DNS-rebinding protection enabled with explicit loopback/LAN hosts; set
 `MCP_ALLOWED_HOSTS`/`MCP_ALLOWED_ORIGINS` (or `MCP_CORS_ORIGINS`) when publishing
-the port on a LAN address. MCPO (`mcpo`) fronts the SSE endpoint as an OpenAPI
+the port on a LAN address. Docker publishes the MCP ports on loopback by
+default; `MCP_BIND_ADDR=0.0.0.0` exposes only `8765`/`8000` while the Flask UI
+stays private. MCPO (`mcpo`) fronts the SSE endpoint as an OpenAPI
 proxy on `:8000` for OpenWebUI. `mcp_control.py` provides the restart logic used
 by the config page; under Docker the entrypoint is the supervisor and owns the
 PID files.

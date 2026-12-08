@@ -14,6 +14,7 @@ from mtg.deck_stats import (
     analyze_deck,
     deck_fingerprint,
 )
+from mtg.power_profile import build_power_profile
 from mtg.roles import ROLES_VERSION, classify_roles
 from mtg.shared import DECKS_DIR, TEMPLATES_DIR, _list_json_files, get_db
 from mtg.storage import (
@@ -118,6 +119,13 @@ def api_deck_analyze():
         ),
         win_plans=brief.get("win_plans"),
     )
+    sim = options.get("sim") if isinstance(options.get("sim"), dict) else None
+    profile = build_power_profile(
+        audit,
+        brief,
+        sim=sim,
+        bracket=target_bracket,
+    )
     fingerprint = deck_fingerprint(enriched_deck, options)
     return jsonify({
         "success": True,
@@ -131,6 +139,8 @@ def api_deck_analyze():
                 "colorIdentity": (enriched_deck.get("commander") or {}).get("colorIdentity", ""),
             },
         },
+        "intent": profile["intent"],
+        "powerProfile": profile,
         "audit": audit,
     })
 

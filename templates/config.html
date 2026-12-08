@@ -40,7 +40,7 @@
                 <select name="llm_model" id="llm_model">
                     <option value="">—</option>
                 </select>
-                <span class="eval-config-hint">Click "Test Connection" to populate available models.</span>
+                <span class="eval-config-hint">Click "Test Connection" to populate available models. Models marked "(not loaded)" must be loaded in the Studio UI before Deck Doctor can use them.</span>
             </div>
             <div class="eval-config-row">
                 <label for="llm_api_key">API Key</label>
@@ -626,12 +626,23 @@ document.getElementById('reset-chat-prompt').addEventListener('click', function(
                     setResult('Connected, but no models returned.', false);
                     return;
                 }
+                var loadedCount = 0;
                 var models = data.models.map(function(m) {
-                    return [m.id, m.name || m.id];
+                    var label = m.name || m.id;
+                    if (m.loaded === false) {
+                        label += ' (not loaded)';
+                    } else {
+                        loadedCount += 1;
+                    }
+                    return [m.id, label];
                 });
                 populateSelect(models);
-                setResult('Connected! ' + models.length + ' model' +
-                          (models.length !== 1 ? 's' : '') + ' found.', true);
+                var message = 'Connected! ' + models.length + ' model' +
+                    (models.length !== 1 ? 's' : '') + ' found.';
+                if (loadedCount === 0) {
+                    message += ' No model is loaded; load one in Studio before running Deck Doctor.';
+                }
+                setResult(message, true);
             })
             .catch(function(err) {
                 testBtn.textContent = 'Test Connection';

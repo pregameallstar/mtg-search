@@ -20,6 +20,7 @@ import mtg.embed as embed
 import mtg.review_cache as review_cache
 from mtg.deck_brief import (
     BRIEF_CONSTRAINTS_VERSION,
+    COMMANDER_ROLES,
     WIN_PLANS,
     brief_caps,
     brief_fingerprint,
@@ -547,6 +548,34 @@ def _build_user_prompt(
     return json.dumps(payload, indent=2)
 
 
+def _llm_error_hint(message: str) -> str:
+    """Turn common backend failures into an actionable sentence.
+
+    The raw provider error is kept at the end so a broken endpoint is still
+    diagnosable, but a cryptic "No model loaded" is not the whole story the
+    Deck Doctor user sees.
+    """
+    text = str(message or "").strip()
+    lowered = text.lower()
+    if "no model loaded" in lowered or "inference/load" in lowered:
+        return (
+            "The LLM endpoint has no model loaded. Load a model in Unsloth "
+            "Studio (or your OpenAI-compatible server), then run the review "
+            f"again. Backend said: {text}"
+        )
+    if "invalid api key" in lowered or "unauthorized" in lowered or "401" in text:
+        return (
+            "The LLM endpoint rejected the API key. Check the key on the "
+            f"Configuration page. Backend said: {text}"
+        )
+    if "connection" in lowered and ("refused" in lowered or "failed" in lowered):
+        return (
+            "The app could not reach the LLM endpoint. Check the base URL and "
+            f"that the server is running. Backend said: {text}"
+        )
+    return text
+
+
 def _run_llm(
     deck: Mapping[str, Any],
     audit: Mapping[str, Any],
@@ -584,7 +613,7 @@ def _run_llm(
             if attempt == 0:
                 user += "\n\nYour previous response was not valid JSON. Return ONLY valid JSON."
         except Exception as exc:
-            return None, str(exc)
+            return None, _llm_error_hint(str(exc))
     return None, last_error
 
 
@@ -649,7 +678,7 @@ def _verify_llm(
             return None, "Verifier returned a non-object response."
         return data, None
     except Exception as exc:
-        return None, str(exc)
+        return None, _llm_error_hint(str(exc))
 
 
 def validate_analysis(
@@ -963,6 +992,11 @@ def review_to_markdown(report: Mapping[str, Any]) -> str:
         if brief.get("win_plans"):
             labels = [WIN_PLANS.get(slug, slug) for slug in brief["win_plans"]]
             lines.append("- **Win plans:** " + ", ".join(labels))
+        if brief.get("commander_role"):
+            role = COMMANDER_ROLES.get(brief["commander_role"], brief["commander_role"])
+            lines.append(f"- **Commander role:** {role}")
+        if brief.get("plan_cards"):
+            lines.append("- **Key plan cards:** " + ", ".join(brief["plan_cards"]))
         if brief.get("constraints"):
             limits = ", ".join(
                 f"{role} max {count}" for role, count in brief["constraints"].items()

@@ -19,6 +19,13 @@ from mtg.shared import (
     _list_json_files,
 )
 from mtg.deck_versions import deck_save_hash, write_version
+from mtg.deck_brief import (
+    brief_from_deck,
+    brief_is_empty,
+    brief_to_deck,
+    normalize_brief,
+)
+from mtg.deck_stats import DEFAULT_ROLE_TARGETS
 from mtg.images import is_scryfall_id
 from mtg.roles import ROLES_VERSION, classify_roles
 from mtg.storage import (
@@ -64,7 +71,8 @@ def deck_builder_page():
     history_warning_days = session.get("history_warning_days", "30")
     return render_template("deck_builder.html",
                            pricing_store=pricing_store,
-                           history_warning_days=history_warning_days)
+                           history_warning_days=history_warning_days,
+                           default_roles=list(DEFAULT_ROLE_TARGETS.keys()))
 
 
 @decks_bp.route("/saved-decks")
@@ -135,12 +143,11 @@ def api_deck_save():
                         "hash": current_hash,
                         "deck": existing,
                     }), 409
-            # The Deck Brief is edited by Deck Doctor, not the Deck Builder.
-            # A builder tab opened before the brief was written would otherwise
-            # send its stale empty copy and erase it. Only Deck Doctor writes
-            # these two fields; preserve the on-disk values across deck saves.
+            # The Deck Brief and the latest goldfish are written by their own
+            # endpoints, not the builder. A builder tab opened before either was
+            # written would otherwise send a stale copy and erase it.
             if isinstance(existing, dict):
-                for key in ("reviewNotes", "reviewNotesUpdatedAt", "deckBrief"):
+                for key in ("reviewNotes", "reviewNotesUpdatedAt", "deckBrief", "goldfish"):
                     if key in existing:
                         body[key] = existing[key]
                     else:
@@ -164,6 +171,139 @@ def api_deck_save():
     except OSError as e:
         return jsonify({"error": str(e)}), 500
     return jsonify({"success": True, "hash": saved_hash})
+
+
+@decks_bp.route("/api/deck/brief", methods=["POST"])
+def api_deck_brief_save():
+    """Persist only the intent fields on an existing saved deck.
+
+    The full-deck save route deliberately preserves the on-disk brief so a
+    stale builder tab cannot erase Deck Doctor's work. The Power tab needs to
+    write intent from the builder, so it uses this narrower endpoint and sends
+    the brief timestamp it loaded as an optimistic-concurrency token.
+    """
+    body = request.get_json(silent=True) or {}
+    if not isinstance(body, dict):
+        return jsonify({"error": "Request body must be a JSON object."}), 400
+    name = clean_name(body.get("name", ""))
+    if not name:
+        return jsonify({"error": "Deck name is required."}), 400
+    raw = body.get("brief")
+    if not isinstance(raw, dict):
+        raw = body.get("briefData")
+    if not isinstance(raw, dict):
+        raw = body.get("deckBrief")
+    if not isinstance(raw, dict):
+        return jsonify({"error": "A brief object is required."}), 400
+    base_updated = body.get("baseBriefUpdatedAt")
+    if not isinstance(base_updated, str):
+        base_updated = None
+    try:
+        fpath = resolve_json_path(DECKS_DIR, name, reserved=RESERVED_DECK_FILES)
+    except StorageError as exc:
+        return jsonify({"error": str(exc)}), exc.status_code
+    try:
+        with file_lock(fpath):
+            deck = read_named_json(fpath, name)
+            if not isinstance(deck, dict):
+                return jsonify({"error": "Deck not found."}), 404
+            current_updated = str(deck.get("reviewNotesUpdatedAt") or "")
+            if base_updated is not None and base_updated != current_updated:
+                return jsonify({
+                    "error": (
+                        "The deck brief changed elsewhere. Reload the deck "
+                        "before saving intent."
+                    ),
+                    "code": "conflict",
+                    "briefUpdatedAt": current_updated,
+                    "brief": brief_from_deck(deck),
+                }), 409
+            notes = str(
+                raw.get("notes") or deck.get("reviewNotes") or ""
+            ).strip()
+            brief = normalize_brief(raw, notes=notes)
+            changed = False
+            if brief_is_empty(brief):
+                for key in ("deckBrief", "reviewNotes", "reviewNotesUpdatedAt"):
+                    if key in deck:
+                        deck.pop(key, None)
+                        changed = True
+            elif brief_from_deck(deck) != brief:
+                brief_to_deck(deck, brief)
+                deck["reviewNotesUpdatedAt"] = datetime.now(timezone.utc).isoformat()
+                changed = True
+            if changed:
+                write_json_atomic(fpath, deck)
+            return jsonify({
+                "success": True,
+                "brief": brief_from_deck(deck),
+                "briefUpdatedAt": str(deck.get("reviewNotesUpdatedAt") or ""),
+                "hash": deck_save_hash(deck),
+            })
+    except StorageError as exc:
+        return jsonify({"error": str(exc)}), exc.status_code
+    except OSError as exc:
+        return jsonify({"error": str(exc)}), 500
+
+
+@decks_bp.route("/api/deck/goldfish", methods=["POST"])
+def api_deck_goldfish_save():
+    """Store the latest turn-goldfish result on a saved deck.
+
+    There is deliberately no history: a second run replaces the first. The
+    result is derived data, so it is also excluded from version snapshots and
+    from the optimistic-concurrency hash.
+    """
+    body = request.get_json(silent=True) or {}
+    if not isinstance(body, dict):
+        return jsonify({"error": "Request body must be a JSON object."}), 400
+    name = clean_name(body.get("name", ""))
+    if not name:
+        return jsonify({"error": "Deck name is required."}), 400
+    if "goldfish" not in body:
+        return jsonify({"error": "goldfish is required (an object or null)."}), 400
+    raw = body.get("goldfish")
+    if raw is not None and not isinstance(raw, dict):
+        return jsonify({"error": "goldfish must be an object or null."}), 400
+    goldfish = None
+    if isinstance(raw, dict):
+        result = raw.get("result")
+        if not isinstance(result, dict):
+            return jsonify({"error": "goldfish.result must be an object."}), 400
+        try:
+            encoded = json.dumps(result)
+        except (TypeError, ValueError):
+            return jsonify({"error": "goldfish.result is not serializable."}), 400
+        if len(encoded) > 256_000:
+            return jsonify({"error": "goldfish.result is too large."}), 400
+        goldfish = {
+            "signature": str(raw.get("signature") or "")[:32000],
+            "updatedAt": datetime.now(timezone.utc).isoformat(),
+            "result": result,
+        }
+    try:
+        fpath = resolve_json_path(DECKS_DIR, name, reserved=RESERVED_DECK_FILES)
+    except StorageError as exc:
+        return jsonify({"error": str(exc)}), exc.status_code
+    try:
+        with file_lock(fpath):
+            deck = read_named_json(fpath, name)
+            if not isinstance(deck, dict):
+                return jsonify({"error": "Deck not found."}), 404
+            if goldfish is None:
+                deck.pop("goldfish", None)
+            else:
+                deck["goldfish"] = goldfish
+            write_json_atomic(fpath, deck)
+            return jsonify({
+                "success": True,
+                "goldfish": goldfish,
+                "hash": deck_save_hash(deck),
+            })
+    except StorageError as exc:
+        return jsonify({"error": str(exc)}), exc.status_code
+    except OSError as exc:
+        return jsonify({"error": str(exc)}), 500
 
 
 @decks_bp.route("/api/deck/list", methods=["GET"])

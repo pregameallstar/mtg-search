@@ -52,6 +52,16 @@ _EXPOSE_JS = """    // ── test harness: expose pure logic (closure-aware) �
         historyBuffer.length = 0;
         cachedGuidelineTemplates = [];
         categorizedCards = {};
+        handSimResult = null;
+        handSimResultSignature = '';
+        handSimHistory = [];
+        handSimHistoryKey = null;
+        handSimKeepLimit = HAND_SIM_DEFAULT_KEEP;
+        handSimSelectedRunId = null;
+        handSimTagSelection = {};
+        handSimAddedCards = [];
+        handSimRemovedCards = [];
+        try { localStorage.clear(); } catch (e) { /* ignore */ }
         // Re-bind the exposed slots to the IIFE's own (new) variables. Reaching
         // into the object literal here avoids the copy-on-assign aliasing that
         // primitive globals (priceCache, globalPricingStore) otherwise hit.
@@ -68,6 +78,37 @@ _EXPOSE_JS = """    // ── test harness: expose pure logic (closure-aware) �
     globalThis.__exposed = {
         parseTypes: parseTypes,
         classifyCard: classifyCard,
+        buildHandSimPool: buildHandSimPool,
+        simulateHands: simulateHands,
+        simulateTurns: simulateTurns,
+        turnSimParseCost: turnSimParseCost,
+        turnSimCanPay: turnSimCanPay,
+        powerPlanListHtml: powerPlanListHtml,
+        powerPlanAdd: powerPlanAdd,
+        powerSimSignature: powerSimSignature,
+        goldfishIsFresh: goldfishIsFresh,
+        handSimSignature: handSimSignature,
+        handSimDefaultRoles: handSimDefaultRoles,
+        handSimBuildHtml: handSimBuildHtml,
+        handSimAddRun: handSimAddRun,
+        handSimSyncHistoryForDeck: handSimSyncHistoryForDeck,
+        handSimLandColors: handSimLandColors,
+        handSimColorList: handSimColorList,
+        applyHandSimAdjustments: applyHandSimAdjustments,
+        resolveHandSimDropCard: resolveHandSimDropCard,
+        handSimValidateAdjustments: handSimValidateAdjustments,
+        _setHandSimAdjustmentLists: function (added, removed) {
+            handSimAddedCards = added || [];
+            handSimRemovedCards = removed || [];
+        },
+        _getHandSimState: function () {
+            return {
+                keep: handSimKeepLimit,
+                key: handSimHistoryKey,
+                length: handSimHistory.length,
+                history: handSimHistory
+            };
+        },
         getCardRoles: getCardRoles,
         getPrimaryCategory: getPrimaryCategory,
         analysisPayload: analysisPayload,
@@ -130,7 +171,15 @@ function __viv() {
 var window = __viv();
 var document = __viv();
 var navigator = __viv();
-var localStorage = __viv();
+var __lsData = {};
+var localStorage = {
+    getItem: function (k) {
+        return Object.prototype.hasOwnProperty.call(__lsData, k) ? __lsData[k] : null;
+    },
+    setItem: function (k, v) { __lsData[k] = String(v); },
+    removeItem: function (k) { delete __lsData[k]; },
+    clear: function () { __lsData = {}; }
+};
 var fetch = function () { return Promise.resolve({ json: function () { return Promise.resolve({}); }, ok: true }); };
 var XMLHttpRequest = function () { this.status = 0; this.responseText = ''; this.open = function () {}; this.send = function () {}; };
 var Blob = function () {};
@@ -1789,6 +1838,19 @@ def test_getPrimaryCategory_maps_legacy_ramp(js):
     assert js.run(source) == "Ramp"
 
 
+def test_getPrimaryCategory_maps_legacy_draw_and_removal(js):
+    assert js.run(
+        "__exposed.getPrimaryCategory("
+        + js_card(card(types="Sorcery", type="Sorcery", text="Draw three cards."))
+        + ")"
+    ) == "Draw"
+    assert js.run(
+        "__exposed.getPrimaryCategory("
+        + js_card(card(types="Instant", type="Instant", text="Destroy target permanent."))
+        + ")"
+    ) == "Removal"
+
+
 def test_review_notes_round_trip(js):
     assert js.run(
         "(function(){var d = new __exposed.Deck(); d.reviewNotes = 'Squirrel tribal';"
@@ -1928,3 +1990,726 @@ def test_from_import_captures_server_content_hash(js):
     )
     assert r["hash"] == "abc123"
     assert r.get("exported") is None
+
+
+# --------------------------------------------------------------------------- #
+# Hand simulator
+# --------------------------------------------------------------------------- #
+
+def _hand_sim_deck(lands=24, spells=36):
+    return {
+        "name": "Sim Deck",
+        "cards": [
+            card(uuid="land-1", name="Forest", types="Land",
+                 type="Basic Land — Forest", quantity=lands),
+            card(uuid="spell-1", name="Test Spell", types="Creature",
+                 type="Creature", text="", quantity=spells),
+        ],
+    }
+
+
+def _sim(js, deck, **options):
+    return js.run(
+        "__exposed.simulateHands(" + json.dumps(deck) + ", " +
+        json.dumps(options) + ")"
+    )
+
+
+def test_hand_sim_is_deterministic_for_a_seed(js):
+    deck = _hand_sim_deck()
+    options = dict(
+        simulations=500, seed=12345, minLands=2, maxMulligans=1,
+        freeMulligan=True, drawFirstTurn=True,
+    )
+    first = _sim(js, deck, **options)
+    second = _sim(js, deck, **options)
+
+    assert first == second
+    assert first["seed"] == 12345
+    assert first["simulations"] == 500
+    assert first["poolSize"] == 60
+    assert first["opening"]["averageHandSize"] > 5
+
+
+def test_hand_sim_aggregates_are_internally_consistent(js):
+    result = _sim(
+        js, _hand_sim_deck(), simulations=1000, seed=7,
+        minLands=0, maxMulligans=0, freeMulligan=False,
+        drawFirstTurn=False,
+    )
+
+    assert "error" not in result
+    assert result["turn"] is None
+    assert result["mulligan"]["rate"] == 0
+    assert result["mulligan"]["average"] == 0
+
+    roles = js.run("__exposed.handSimDefaultRoles()")
+    category_names = [cat["name"] for cat in result["opening"]["categories"]]
+    assert category_names[:len(roles)] == roles
+    assert category_names[0] == "Lands"
+
+    land_cat = next(cat for cat in result["opening"]["categories"] if cat["name"] == "Lands")
+    assert land_cat["deckCount"] == 24
+    assert land_cat["opening"]["average"] == pytest.approx(result["opening"]["averageLands"])
+
+    # Roles can overlap, so the average number of role hits is not the hand size.
+    for cat in result["opening"]["categories"]:
+        assert 0 <= cat["opening"]["atLeastOneRate"] <= 1
+        assert 0 <= cat["opening"]["average"] <= result["opening"]["averageHandSize"]
+        assert cat["deckCount"] <= 60
+
+    # The land histogram is a probability distribution.
+    assert sum(row["rate"] for row in result["opening"]["lands"]) == pytest.approx(1.0)
+
+    # Card frequencies are land-only: singleton non-land cards all share the
+    # same opening odds, so they are not part of the dataset.
+    assert [card_row["name"] for card_row in result["cards"]] == ["Forest"]
+    assert sum(card_row["quantity"] for card_row in result["cards"]) == 24
+    assert all(card_row["isLand"] for card_row in result["cards"])
+
+    for card_row in result["cards"]:
+        assert 0 <= card_row["opening"]["inclusionRate"] <= 1
+
+
+def test_hand_sim_mulligans_and_bottoms_under_london_rules(js):
+    # No lands at all: the rule always triggers, and two mulligans bottom two.
+    deck = {"cards": [card(uuid="spell", name="Bear", types="Creature", quantity=40)]}
+    result = _sim(
+        js, deck, simulations=100, seed=1, minLands=2, maxMulligans=2,
+        freeMulligan=False, drawFirstTurn=False,
+    )
+
+    assert result["mulligan"]["rate"] == 1
+    assert result["mulligan"]["distribution"][2]["rate"] == 1
+    assert result["opening"]["averageHandSize"] == 5
+    assert result["opening"]["lands"][0]["rate"] == 1
+
+
+def test_hand_sim_free_first_mulligan_keeps_seven(js):
+    deck = {"cards": [card(uuid="spell", name="Bear", types="Creature", quantity=40)]}
+    result = _sim(
+        js, deck, simulations=100, seed=1, minLands=2, maxMulligans=1,
+        freeMulligan=True, drawFirstTurn=False,
+    )
+
+    assert result["mulligan"]["rate"] == 1
+    assert result["mulligan"]["distribution"][1]["rate"] == 1
+    assert result["opening"]["averageHandSize"] == 7
+
+
+def test_hand_sim_first_turn_draw_adds_one_card(js):
+    deck = {"cards": [card(uuid="land", name="Forest", types="Land", quantity=30)]}
+    result = _sim(
+        js, deck, simulations=100, seed=3, minLands=0, maxMulligans=0,
+        freeMulligan=False, drawFirstTurn=True,
+    )
+
+    assert result["opening"]["lands"][7]["rate"] == 1
+    assert result["turn"]["lands"][8]["rate"] == 1
+    assert result["turn"]["averageLands"] == 8
+
+
+def test_hand_sim_reports_land_inclusion_rates(js):
+    deck = {
+        "cards": [
+            card(uuid="target", name="Rare Land", types="Land"),
+            card(uuid="filler", name="Filler", types="Creature", quantity=98),
+        ],
+    }
+    result = _sim(
+        js, deck, simulations=20000, seed=99, minLands=0, maxMulligans=0,
+        freeMulligan=False, drawFirstTurn=True,
+    )
+
+    assert [c["name"] for c in result["cards"]] == ["Rare Land"]
+    target = result["cards"][0]
+    # Hypergeometric expectation: 7/99 opening, 8/99 after the turn draw.
+    assert 0.06 <= target["opening"]["inclusionRate"] <= 0.09
+    assert target["opening"]["inclusionRate"] <= target["turn"]["inclusionRate"]
+
+
+def test_hand_sim_pool_ignores_commander_and_sections(js):
+    deck = {
+        "commander": {
+            "uuid": "cmd", "name": "Commander", "types": "Creature",
+        },
+        "cards": [
+            {"uuid": "a", "name": "A", "types": "Land", "quantity": 3},
+        ],
+        "sections": {
+            "Maybeboard": [
+                {"uuid": "b", "name": "B", "types": "Creature", "quantity": 1},
+            ],
+        },
+    }
+    pool = js.run("__exposed.buildHandSimPool(" + json.dumps(deck) + ")")
+
+    assert len(pool) == 3
+    assert all(entry["key"] == "a" and entry["isLand"] and "Lands" in entry["roles"]
+               for entry in pool)
+
+
+def test_hand_sim_rejects_an_empty_main_deck(js):
+    result = _sim(js, {"cards": []}, simulations=10, seed=1)
+    assert result["error"] == "Add cards to the main deck first."
+
+
+def test_hand_sim_signature_tracks_quantity_changes(js):
+    deck = _hand_sim_deck()
+    first = js.run("__exposed.handSimSignature(" + json.dumps(deck) + ")")
+    deck["cards"][0]["quantity"] = 25
+    second = js.run("__exposed.handSimSignature(" + json.dumps(deck) + ")")
+    assert first != second
+
+
+def test_hand_sim_counts_a_card_in_multiple_roles(js):
+    deck = {
+        "cards": [
+            card(uuid="multi", name="Multi Role", types="Creature",
+                 roles=["Ramp", "Card Draw"], rolesVersion=1, quantity=6),
+            card(uuid="filler", name="Filler", types="Creature",
+                 roles=[], rolesVersion=1, quantity=44),
+        ],
+    }
+    result = _sim(
+        js, deck, simulations=2000, seed=11, minLands=0, maxMulligans=0,
+        freeMulligan=False, drawFirstTurn=False,
+    )
+
+    by_name = {cat["name"]: cat for cat in result["opening"]["categories"]}
+    assert by_name["Ramp"]["deckCount"] == 6
+    assert by_name["Card Draw"]["deckCount"] == 6
+    assert by_name["Ramp"]["opening"]["average"] > 0
+    assert by_name["Card Draw"]["opening"]["average"] == pytest.approx(
+        by_name["Ramp"]["opening"]["average"]
+    )
+
+
+def test_hand_sim_tag_roles_are_optional(js):
+    deck = {
+        "cards": [
+            card(uuid="tagged", name="Token Maker", types="Creature",
+                 roles=[], rolesVersion=1, tags=["Tokens"], quantity=10),
+            card(uuid="filler", name="Filler", types="Creature",
+                 roles=[], rolesVersion=1, quantity=20),
+        ],
+    }
+    with_tags = _sim(
+        js, deck, simulations=1000, seed=13, minLands=0, maxMulligans=0,
+        freeMulligan=False, drawFirstTurn=False, tagRoles=["Tokens"],
+    )
+    by_name = {cat["name"]: cat for cat in with_tags["opening"]["categories"]}
+    assert by_name["Tokens"]["deckCount"] == 10
+    assert by_name["Tokens"]["opening"]["average"] > 0
+
+    without_tags = _sim(
+        js, deck, simulations=100, seed=13, minLands=0, maxMulligans=0,
+        freeMulligan=False, drawFirstTurn=False, tagRoles=[],
+    )
+    assert "Tokens" not in [
+        cat["name"] for cat in without_tags["opening"]["categories"]
+    ]
+
+
+def test_hand_sim_accepts_a_configured_default_role_list(js):
+    result = _sim(
+        js, _hand_sim_deck(), simulations=100, seed=17, minLands=0,
+        maxMulligans=0, freeMulligan=False, drawFirstTurn=False,
+        defaultRoles=["Lands", "Tutor"],
+    )
+    names = [cat["name"] for cat in result["opening"]["categories"]]
+    assert names[:2] == ["Lands", "Tutor"]
+
+
+def test_hand_sim_html_export_has_timestamps_and_escapes_names(js):
+    result = _sim(
+        js, _hand_sim_deck(), simulations=100, seed=19, minLands=0,
+        maxMulligans=0, freeMulligan=False, drawFirstTurn=True,
+    )
+    result["timestamp"] = "2026-12-06T15:04:05"
+    result["adjustments"] = [{"name": "Forest", "delta": 2}]
+    html = js.run(
+        "__exposed.handSimBuildHtml(" + json.dumps(result) + ", " + json.dumps({
+            "deckName": "<Deck>",
+            "commander": {"name": "Commander <One>"},
+            "history": [],
+            "generatedAt": "2026-12-06T16:00:00",
+        }) + ")"
+    )
+
+    assert "Opening Hand Simulation" in html
+    assert "2026-12-06 15:04:05" in html
+    assert "2026-12-06 16:00:00" in html
+    assert "&lt;Deck&gt;" in html
+    assert "Commander &lt;One&gt;" in html
+    assert "Role categories" in html
+    assert "Land distribution" in html
+    assert "Land colors" in html
+    assert "Land frequencies" in html
+    assert "Color minimums" in html
+    assert "+2 Forest" in html
+
+
+def test_hand_sim_history_is_per_deck_and_trims_to_five(js):
+    js.eval(
+        "__exposed.deck.name = 'Test Deck';"
+        "__exposed.deck.cards = [{uuid:'a', name:'A', types:'Land', tags:[], quantity:10}];"
+        "__exposed.handSimSyncHistoryForDeck();"
+        "function __mkRun(i) { return {"
+        "simulations: 100 + i, seed: i, drawFirstTurn: true, poolSize: 10,"
+        "opening: {averageLands: 2.5, averageHandSize: 7},"
+        "mulligan: {minLands: 2, maxMulligans: 1, freeMulligan: true, rate: 0.2},"
+        "cards: [{name:'A', roles:['Lands'], quantity:10}]"
+        "}; }"
+        "for (var i = 0; i < 7; i++) { __exposed.handSimAddRun(__mkRun(i), {tagRoles:[]}); }"
+    )
+
+    state = js.run("__exposed._getHandSimState()")
+    assert state["keep"] == 5
+    assert state["length"] == 5
+    assert state["key"] == "mtg-search-hand-sim:Test Deck"
+    assert [run["result"]["simulations"] for run in state["history"]] == [
+        106, 105, 104, 103, 102,
+    ]
+
+    raw = js.ctx.eval("localStorage.getItem('mtg-search-hand-sim:Test Deck')")
+    stored = json.loads(raw)
+    assert stored["keep"] == 5
+    assert len(stored["runs"]) == 5
+
+    # Another deck starts with its own empty history.
+    js.eval(
+        "__exposed.deck.name = 'Other Deck';"
+        "__exposed.handSimSyncHistoryForDeck();"
+        "__exposed.handSimAddRun(__mkRun(200), {tagRoles:[]});"
+    )
+    other = js.run("__exposed._getHandSimState()")
+    assert other["key"] == "mtg-search-hand-sim:Other Deck"
+    assert other["length"] == 1
+
+    # Switching back restores the original deck's retained runs.
+    js.eval(
+        "__exposed.deck.name = 'Test Deck';"
+        "__exposed.handSimSyncHistoryForDeck();"
+    )
+    back = js.run("__exposed._getHandSimState()")
+    assert back["length"] == 5
+
+
+def test_hand_sim_land_color_inference(js):
+    plains = card(name="Plains", types="Land", colorIdentity="W",
+                  text="({T}: Add {W}.)")
+    assert js.run("__exposed.handSimLandColors(" + json.dumps(plains) + ", [])") == ["W"]
+
+    dual = card(name="Battlefield Forge", types="Land", colorIdentity="R, W",
+                text="{T}: Add {C}.\n{T}: Add {R} or {W}.")
+    assert set(js.run("__exposed.handSimLandColors(" + json.dumps(dual) + ", [])")) == {"R", "W", "C"}
+
+    any_color = card(name="Command Tower", types="Land", colorIdentity="",
+                     text="{T}: Add one mana of any color in your commander's color identity.")
+    assert js.run(
+        "__exposed.handSimLandColors(" + json.dumps(any_color) + ", ['W','U'])"
+    ) == ["W", "U"]
+
+    colorless = card(name="Ash Barrens", types="Land", colorIdentity="",
+                     text="{T}: Add {C}.")
+    assert js.run("__exposed.handSimLandColors(" + json.dumps(colorless) + ", [])") == ["C"]
+
+
+def test_hand_sim_reports_land_color_breakdown(js):
+    deck = {
+        "commander": {"name": "Cmd", "colorIdentity": "W, U"},
+        "cards": [
+            card(uuid="plains", name="Plains", types="Land", colorIdentity="W",
+                 text="({T}: Add {W}.)", quantity=10),
+            card(uuid="island", name="Island", types="Land", colorIdentity="U",
+                 text="({T}: Add {U}.)", quantity=10),
+            card(uuid="dual", name="Dual", types="Land", colorIdentity="W, U",
+                 text="{T}: Add {W} or {U}.", quantity=5),
+            card(uuid="waste", name="Waste", types="Land", colorIdentity="",
+                 text="{T}: Add {C}.", quantity=74),
+        ],
+    }
+    result = _sim(
+        js, deck, simulations=1000, seed=23, minLands=0, maxMulligans=0,
+        freeMulligan=False, drawFirstTurn=False,
+    )
+
+    colors = {color["key"]: color for color in result["landColors"]["colors"]}
+    assert set(colors) == {"W", "U", "B", "R", "G", "C"}
+    assert colors["W"]["deckCount"] == 15
+    assert colors["U"]["deckCount"] == 15
+    assert colors["C"]["deckCount"] == 74
+    assert colors["W"]["opening"]["atLeastOneRate"] > 0
+    assert result["landColors"]["minimums"] == {
+        "W": 0, "U": 0, "B": 0, "R": 0, "G": 0, "C": 0,
+    }
+
+
+def test_hand_sim_color_minimums_trigger_and_satisfy_mulligans(js):
+    impossible = {
+        "cards": [
+            card(uuid="plains", name="Plains", types="Land", colorIdentity="W", quantity=1),
+            card(uuid="island", name="Island", types="Land", colorIdentity="U", quantity=99),
+        ],
+    }
+    missed = _sim(
+        js, impossible, simulations=100, seed=29, minLands=0, maxMulligans=1,
+        freeMulligan=False, drawFirstTurn=False,
+        colorMinimums={"W": 2},
+    )
+    assert missed["mulligan"]["rate"] == 1
+    assert missed["mulligan"]["distribution"][1]["rate"] == 1
+    assert missed["opening"]["averageHandSize"] == 6
+
+    satisfiable = {
+        "cards": [card(uuid="plains", name="Plains", types="Land",
+                       colorIdentity="W", quantity=40)],
+    }
+    kept = _sim(
+        js, satisfiable, simulations=100, seed=29, minLands=0, maxMulligans=1,
+        freeMulligan=False, drawFirstTurn=False,
+        colorMinimums={"W": 2},
+    )
+    assert kept["mulligan"]["rate"] == 0
+    assert kept["opening"]["averageHandSize"] == 7
+
+
+def test_hand_sim_adjustments_use_a_copy(js):
+    deck = {
+        "name": "Sandbox Deck",
+        "cards": [
+            card(uuid="forest", name="Forest", types="Land", quantity=10),
+            card(uuid="ring", name="Sol Ring", types="Artifact", quantity=1),
+        ],
+    }
+    adjustments = {
+        "added": [
+            {"name": "Forest", "quantity": 5, "card": card(uuid="forest", name="Forest", types="Land")},
+            {"name": "Island", "quantity": 2, "card": card(uuid="island", name="Island", types="Land")},
+        ],
+        "removed": [
+            {"name": "Sol Ring", "quantity": 1, "card": card(uuid="ring", name="Sol Ring", types="Artifact")},
+        ],
+    }
+    result = js.run(
+        "(function(){var d=" + json.dumps(deck) + ";var a=" + json.dumps(adjustments) + ";"
+        "var out=__exposed.applyHandSimAdjustments(d,a);"
+        "return {cards: out.cards, original: d.cards};})()"
+    )
+
+    adjusted = {c["name"]: c["quantity"] for c in result["cards"]}
+    original = {c["name"]: c["quantity"] for c in result["original"]}
+    assert adjusted == {"Forest": 15, "Island": 2}
+    assert original == {"Forest": 10, "Sol Ring": 1}
+
+
+def test_init_tool_autocomplete_guards_a_missing_input():
+    source = open(SRC_PATH).read()
+    fn = source[source.index("function initToolAutocomplete"):]
+    # A missing input must return before trying to append a newly created list
+    # to input.parentNode. A cached older template without a new tool input
+    # otherwise aborts init() and prevents the saved deck from loading.
+    assert fn.index("if (!input) return;") < fn.index("list.id = listId")
+
+
+def test_hand_sim_sandbox_enforces_the_100_card_rule(js):
+    js.eval(
+        "__exposed.deck.name = 'Sandbox';"
+        "__exposed.deck.commander = {uuid:'cmd', name:'Commander'};"
+        "__exposed.deck.cards = [{name:'Forest', types:'Land', quantity:99}];"
+        "__exposed._setHandSimAdjustmentLists(["
+        "{name:'Plains', quantity:1, card:{name:'Plains', types:'Land'}}"
+        "], []);"
+    )
+    over = js.run("__exposed.handSimValidateAdjustments()")
+    assert over["mainCount"] == 100
+    assert over["total"] == 101
+    assert any("limit is 100" in error for error in over["errors"])
+
+    js.eval(
+        "__exposed._setHandSimAdjustmentLists(["
+        "{name:'Plains', quantity:1, card:{name:'Plains', types:'Land'}}"
+        "], [{name:'Forest', quantity:1}]);"
+    )
+    valid = js.run("__exposed.handSimValidateAdjustments()")
+    assert valid["mainCount"] == 99
+    assert valid["total"] == 100
+    assert valid["errors"] == []
+
+
+def test_hand_sim_sandbox_allows_basic_land_quantities_but_not_singletons(js):
+    js.eval(
+        "__exposed.deck.commander = null;"
+        "__exposed.deck.cards = ["
+        "{name:'Forest', types:'Land', quantity:10},"
+        "{name:'Sol Ring', types:'Artifact', quantity:1}"
+        "];"
+        "__exposed._setHandSimAdjustmentLists(["
+        "{name:'Forest', quantity:3, card:{name:'Forest', types:'Land'}}"
+        "], []);"
+    )
+    lands = js.run("__exposed.handSimValidateAdjustments()")
+    assert lands["errors"] == []
+
+    js.eval(
+        "__exposed._setHandSimAdjustmentLists(["
+        "{name:'Sol Ring', quantity:2, card:{name:'Sol Ring', types:'Artifact'}}"
+        "], []);"
+    )
+    singleton = js.run("__exposed.handSimValidateAdjustments()")
+    assert any("Only one copy of Sol Ring" in error for error in singleton["errors"])
+
+
+def test_hand_sim_drop_resolver_reads_a_deck_row(js):
+    js.eval(
+        "__exposed.deck.cards = [{uuid:'u1', name:'Forest', types:'Land', quantity:10}];"
+    )
+    result = js.run(
+        "(function(){var out={};"
+        "var dt={getData:function(k){"
+        "if(k==='application/mtg-card-move') return JSON.stringify({"
+        "uuid:'u1', cardName:'Forest', sourceSection:'', setCode:'TST', number:'1'"
+        "}); return '';}};"
+        "__exposed.resolveHandSimDropCard(dt,function(card,err){"
+        "out={name:card&&card.name,err:err};});"
+        "return out;})()"
+    )
+    assert result["name"] == "Forest"
+    assert result["err"] is None
+
+
+def test_hand_sim_drop_resolver_rejects_unknown_payloads(js):
+    result = js.run(
+        "(function(){var out={};"
+        "var dt={getData:function(){return '';}};"
+        "__exposed.resolveHandSimDropCard(dt,function(card,err){"
+        "out={name:card&&card.name,err:err};});"
+        "return out;})()"
+    )
+    assert result["name"] is None
+    assert "Could not identify" in result["err"]
+
+
+# --------------------------------------------------------------------------- #
+# Turn goldfish (simulateTurns)
+# --------------------------------------------------------------------------- #
+
+def _turn_deck(lands=40):
+    """A minimal mono-blue deck: islands plus vanilla spells, 99 cards total."""
+    cards = [card(uuid="island", name="Island", types="Land", type="Land",
+                  colorIdentity="U", manaCost="", manaValue=0)]
+    cards[0]["quantity"] = lands
+    filler = card(uuid="spell", name="Spell", types="Sorcery",
+                  type="Sorcery", colorIdentity="U", manaCost="{1}{U}",
+                  manaValue=2)
+    filler["quantity"] = max(1, 99 - lands)
+    cards.append(filler)
+    return {
+        "commander": card(uuid="cmdr", name="Cmdr", types="Creature",
+                          type="Creature", colorIdentity="U",
+                          manaCost="{2}{U}{U}", manaValue=4),
+        "cards": cards,
+    }
+
+
+def test_turn_sim_parse_cost_handles_colors_hybrid_and_generic(js):
+    result = js.run("__exposed.turnSimParseCost('{2}{U}{U}')")
+    assert result["generic"] == 2
+    assert result["pips"]["U"] == 2
+    hybrid = js.run("__exposed.turnSimParseCost('{W/U}{R}')")
+    assert hybrid["hybrid"] == [["W", "U"]]
+    assert hybrid["pips"]["R"] == 1
+    phyrexian = js.run("__exposed.turnSimParseCost('{W/P}')")
+    assert phyrexian["pips"]["W"] == 1
+
+
+def test_turn_sim_commander_castability_improves_with_more_lands(js):
+    rich = _turn_deck(lands=40)
+    poor = _turn_deck(lands=14)
+    args = dict(simulations=300, seed=7, turns=6, minLands=1, maxMulligans=1)
+    rich_result = js.run(
+        "__exposed.simulateTurns(" + json.dumps(rich) + ", " + json.dumps(args) + ")"
+    )
+    poor_result = js.run(
+        "__exposed.simulateTurns(" + json.dumps(poor) + ", " + json.dumps(args) + ")"
+    )
+    assert rich_result["commander"]["pCastableBy4"] > poor_result["commander"]["pCastableBy4"]
+
+
+def test_turn_sim_taplands_delay_the_commander(js):
+    untapped = _turn_deck()
+    tapped = _turn_deck()
+    tapped["cards"][0]["text"] = "Island enters the battlefield tapped."
+    args = dict(simulations=300, seed=11, turns=6, minLands=1, maxMulligans=1)
+    fast = js.run(
+        "__exposed.simulateTurns(" + json.dumps(untapped) + ", " + json.dumps(args) + ")"
+    )
+    slow = js.run(
+        "__exposed.simulateTurns(" + json.dumps(tapped) + ", " + json.dumps(args) + ")"
+    )
+    assert fast["commander"]["pCastableBy4"] > slow["commander"]["pCastableBy4"]
+    assert fast["mana"][0]["avgMana"] >= slow["mana"][0]["avgMana"]
+
+
+def test_turn_sim_detects_commander_color_screw(js):
+    deck = _turn_deck()
+    # Islands cannot pay {B}{B}{B}{B}.
+    deck["commander"] = card(uuid="cmdr", name="Cmdr", types="Creature",
+                             type="Creature", colorIdentity="B",
+                             manaCost="{B}{B}{B}{B}", manaValue=4)
+    result = js.run(
+        "__exposed.simulateTurns(" + json.dumps(deck) +
+        ", " + json.dumps(dict(simulations=300, seed=3, turns=6,
+                               minLands=1, maxMulligans=1)) + ")"
+    )
+    assert result["commander"]["colorScrewRate"] > 0.5
+    assert result["commander"]["pCastableBy4"] < 0.1
+
+
+def test_turn_sim_is_deterministic_for_a_seed(js):
+    deck = _turn_deck()
+    args = dict(simulations=150, seed=99, turns=5, minLands=1, maxMulligans=1)
+    first = js.run("__exposed.simulateTurns(" + json.dumps(deck) + ", " + json.dumps(args) + ")")
+    second = js.run("__exposed.simulateTurns(" + json.dumps(deck) + ", " + json.dumps(args) + ")")
+    assert first == second
+
+
+def test_turn_sim_reports_plan_online_for_declared_plan_cards(js):
+    deck = _turn_deck()
+    deck["cards"].append(card(uuid="wincon", name="Wincon", types="Sorcery",
+                              type="Sorcery", colorIdentity="U",
+                              manaCost="{2}{U}", manaValue=3))
+    result = js.run(
+        "__exposed.simulateTurns(" + json.dumps(deck) +
+        ", " + json.dumps(dict(simulations=300, seed=5, turns=6,
+                               minLands=1, maxMulligans=1,
+                               planCards=["Wincon"])) + ")"
+    )
+    assert result["plan"]["cards"] == ["Wincon"]
+    assert 0 <= result["plan"]["pOnlineBy6"] <= 1
+    assert result["plan"]["onlineRate"] > 0
+
+
+def test_turn_sim_can_disable_the_commander(js):
+    deck = _turn_deck()
+    result = js.run(
+        "__exposed.simulateTurns(" + json.dumps(deck) +
+        ", " + json.dumps(dict(simulations=50, seed=1, turns=4,
+                               includeCommander=False)) + ")"
+    )
+    assert result["commander"] is None
+    assert result["includeCommander"] is False
+
+
+def test_turn_sim_rejects_an_empty_deck(js):
+    result = js.run("__exposed.simulateTurns({cards: []}, {})")
+    assert "error" in result
+
+
+def test_power_plan_list_renders_empty_state_and_chips(js):
+    empty = js.run("__exposed.powerPlanListHtml([])")
+    assert "No key cards added yet" in empty
+    html = js.run("__exposed.powerPlanListHtml(['Sol Ring', 'Rhystic Study'])")
+    assert 'data-power-remove-card="Sol Ring"' in html
+    assert 'data-power-remove-card="Rhystic Study"' in html
+    assert "power-plan-chip" in html
+
+
+def test_power_plan_add_trims_and_dedupes_case_insensitively(js):
+    one = js.run("__exposed.powerPlanAdd([], '  Sol Ring  ')")
+    assert one == ["Sol Ring"]
+    two = js.run("__exposed.powerPlanAdd(['Sol Ring'], 'sol ring')")
+    assert two == ["Sol Ring"]
+    three = js.run("__exposed.powerPlanAdd(['Sol Ring'], 'Rhystic Study')")
+    assert three == ["Sol Ring", "Rhystic Study"]
+    assert js.run("__exposed.powerPlanAdd(['Sol Ring'], '   ')") == ["Sol Ring"]
+
+
+def _sig_deck():
+    return {
+        "commander": card(uuid="cmdr", name="Cmdr", types="Creature",
+                          type="Legendary Creature", manaCost="{1}{W}{B}",
+                          manaValue=3, colorIdentity="W, B"),
+        "cards": [card(uuid="a", name="A", types="Creature", type="Creature",
+                       manaCost="{1}{W}", manaValue=2, colorIdentity="W",
+                       roles=["Counters"])],
+    }
+
+
+def test_power_sim_signature_tracks_deck_and_plan(js):
+    deck = _sig_deck()
+    brief = {"plan_cards": ["A"], "commander_role": "enabler"}
+    base = js.run(
+        "__exposed.powerSimSignature(" + json.dumps(deck) + "," + json.dumps(brief) + ")"
+    )
+    again = js.run(
+        "__exposed.powerSimSignature(" + json.dumps(deck) + "," + json.dumps(brief) + ")"
+    )
+    assert base == again
+
+    changed_qty = _sig_deck()
+    changed_qty["cards"][0]["quantity"] = 2
+    assert base != js.run(
+        "__exposed.powerSimSignature(" + json.dumps(changed_qty) + "," + json.dumps(brief) + ")"
+    )
+
+    changed_cmd = _sig_deck()
+    changed_cmd["commander"]["manaCost"] = "{2}{W}{B}"
+    assert base != js.run(
+        "__exposed.powerSimSignature(" + json.dumps(changed_cmd) + "," + json.dumps(brief) + ")"
+    )
+
+    changed_plan = {"plan_cards": ["B"], "commander_role": "enabler"}
+    assert base != js.run(
+        "__exposed.powerSimSignature(" + json.dumps(deck) + "," + json.dumps(changed_plan) + ")"
+    )
+
+    # The commander role changes profile interpretation, not the simulation.
+    changed_role = {"plan_cards": ["A"], "commander_role": "wincon"}
+    assert base == js.run(
+        "__exposed.powerSimSignature(" + json.dumps(deck) + "," + json.dumps(changed_role) + ")"
+    )
+
+
+def test_deck_from_import_loads_goldfish_and_clear_drops_it(js):
+    result = js.run(
+        "(function(){"
+        "var d = new __exposed.Deck();"
+        "d.fromImport({name:'X', commander:{uuid:'c', name:'C'}, cards:[], sections:{}, "
+        "goldfish:{signature:'s', result:{simulations:10}, updatedAt:'t'}});"
+        "var loaded = d.goldfish && d.goldfish.signature;"
+        "d.clear();"
+        "return {loaded: loaded, after: d.goldfish};"
+        "})()"
+    )
+    assert result["loaded"] == "s"
+    assert result["after"] is None
+
+
+def test_goldfish_freshness_accepts_the_legacy_role_suffix(js):
+    deck = _sig_deck()
+    brief = {"plan_cards": ["A"], "commander_role": "enabler"}
+    current = js.run(
+        "__exposed.powerSimSignature(" + json.dumps(deck) + "," + json.dumps(brief) + ")"
+    )
+    payload = {
+        "name": "X",
+        "commander": deck["commander"],
+        "cards": deck["cards"],
+        "sections": {},
+        "deckBrief": brief,
+        "goldfish": {"signature": current + "|enabler", "result": {"simulations": 1}},
+    }
+    fresh = js.run(
+        "(function(){__exposed.deck.fromImport(" + json.dumps(payload) +
+        "); return __exposed.goldfishIsFresh();})()"
+    )
+    assert fresh is True
+
+    payload["cards"][0]["quantity"] = 2
+    stale = js.run(
+        "(function(){__exposed.deck.fromImport(" + json.dumps(payload) +
+        "); return __exposed.goldfishIsFresh();})()"
+    )
+    assert stale is False

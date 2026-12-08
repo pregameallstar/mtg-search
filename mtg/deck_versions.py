@@ -22,12 +22,14 @@ from mtg.storage import write_json_atomic
 # of autosaves do not turn listing into a full-directory JSON parse.
 RETENTION_PER_DECK = 100
 
-# Fields written only by Deck Doctor. They are preserved across builder saves
-# and must not cause optimistic-concurrency conflicts with an open builder tab.
+# Fields written outside the full-deck save (Deck Doctor brief, latest
+# goldfish). They are preserved across builder saves and must not cause
+# optimistic-concurrency conflicts with an open builder tab.
 _SAVE_HASH_IGNORED = (
     "reviewNotes",
     "reviewNotesUpdatedAt",
     "deckBrief",
+    "goldfish",
     "baseHash",
     "previousName",
     "_contentHash",
@@ -167,7 +169,10 @@ def write_version(
     if not name:
         return None, "missing_name"
     os.makedirs(directory, exist_ok=True)
-    content_hash = deck_content_hash(deck)
+    # The goldfish is derived, replaceable data with no history. Keeping it out
+    # of snapshots also stops a new run from creating a new deck version.
+    snapshot = {key: value for key, value in deck.items() if key != "goldfish"}
+    content_hash = deck_content_hash(snapshot)
     latest = list_versions(directory, name)
     if latest and latest[0]["contentHash"] == content_hash:
         return None, "unchanged"
@@ -191,7 +196,7 @@ def write_version(
         "deck": name,
         "createdAt": now.isoformat(),
         "contentHash": content_hash,
-        "snapshot": dict(deck),
+        "snapshot": snapshot,
     }
     write_json_atomic(path, payload)
     _prune_versions(directory, name)

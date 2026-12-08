@@ -42,6 +42,71 @@ WIN_PLANS = {
     "other": "Other",
 }
 
+# The one commander question the deterministic audit cannot answer: what job
+# does the commander do? It changes how much losing the commander matters.
+COMMANDER_ROLES = {
+    "engine": "Engine / repeatable value",
+    "enabler": "Enabler / synergy payoff",
+    "combo": "Combo piece",
+    "wincon": "Win condition",
+    "support": "Support / utility",
+    "none": "Not central to the plan",
+}
+_COMMANDER_ROLE_BY_LABEL = {
+    label.lower(): slug for slug, label in COMMANDER_ROLES.items()
+}
+_COMMANDER_ROLE_ALIASES = {
+    "value": "engine",
+    "card advantage": "engine",
+    "draw engine": "engine",
+    "payoff": "wincon",
+    "win condition": "wincon",
+    "wincon": "wincon",
+    "combo": "combo",
+    "combo piece": "combo",
+    "combo enabler": "combo",
+    "enabler": "enabler",
+    "synergy": "enabler",
+    "synergy payoff": "enabler",
+    "utility": "support",
+    "support": "support",
+    "not central": "none",
+    "irrelevant": "none",
+}
+
+# Human intent the profile needs. ``required`` fields gate the intent-complete
+# state; optional fields improve accuracy but never block a measured profile.
+INTENT_FIELDS = (
+    {
+        "key": "win_plans",
+        "label": "Win plan",
+        "required": True,
+        "prompt": "How does the deck intend to win? Pick at least one plan.",
+        "why": "The speed axis needs to know what 'online' means for this deck.",
+    },
+    {
+        "key": "commander_role",
+        "label": "Commander role",
+        "required": True,
+        "prompt": "What job does your commander do?",
+        "why": "Resilience cannot tell whether losing the commander is fatal without this.",
+    },
+    {
+        "key": "archetype",
+        "label": "Archetype",
+        "required": True,
+        "prompt": "What archetype is the deck (e.g. aristocrats, control, combo)?",
+        "why": "Labels the deck for cohort comparison. Current axis baselines are provisional bracket medians, not archetype measurements.",
+    },
+    {
+        "key": "plan_cards",
+        "label": "Key plan cards",
+        "required": False,
+        "prompt": "Which cards actually execute the win plan? (optional)",
+        "why": "List the engine/payoff cards that make the plan work, not only the final finishers.",
+    },
+)
+
 _CONSTRAINT_ROLE_ORDER = (
     "Lands",
     "Ramp",
@@ -253,6 +318,16 @@ def normalize_win_plans(value: Any) -> list[str]:
     return out
 
 
+def normalize_commander_role(value: Any) -> str:
+    """Return a known commander-role slug, or ``""`` when unanswered."""
+    raw = str(value or "").strip().lower()
+    if not raw:
+        return ""
+    slug = re.sub(r"[\s-]+", "_", raw)
+    slug = _COMMANDER_ROLE_BY_LABEL.get(raw, _COMMANDER_ROLE_ALIASES.get(raw, slug))
+    return slug if slug in COMMANDER_ROLES else ""
+
+
 def _role_name(raw: Any) -> str | None:
     lowered = str(raw or "").strip().lower()
     role = _ROLE_BY_LOWER.get(lowered)
@@ -295,6 +370,8 @@ def normalize_brief(value: Any, *, notes: str | None = None) -> dict[str, Any]:
         "archetype": str(data.get("archetype") or "").strip()[:80],
         "themes": _string_list(data.get("themes"), max_items=12),
         "win_plans": normalize_win_plans(data.get("win_plans")),
+        "commander_role": normalize_commander_role(data.get("commander_role")),
+        "plan_cards": _card_list(data.get("plan_cards"), max_items=30),
         "constraints": normalize_constraints(data.get("constraints")),
         "must_keep": _card_list(data.get("must_keep"), max_items=100),
         "avoid": _card_list(data.get("avoid"), max_items=100),
@@ -334,8 +411,8 @@ def brief_is_empty(brief: Mapping[str, Any] | None) -> bool:
     return not any(
         brief.get(key)
         for key in (
-            "archetype", "themes", "win_plans", "constraints",
-            "must_keep", "avoid", "notes",
+            "archetype", "themes", "win_plans", "commander_role",
+            "plan_cards", "constraints", "must_keep", "avoid", "notes",
         )
     )
 
@@ -348,6 +425,8 @@ def brief_fingerprint(value: Any) -> dict[str, Any]:
         "archetype": brief["archetype"],
         "themes": sorted(tag.lower() for tag in brief["themes"]),
         "win_plans": sorted(brief["win_plans"]),
+        "commander_role": brief["commander_role"],
+        "plan_cards": sorted(name.lower() for name in brief["plan_cards"]),
         "constraints": dict(brief["constraints"]),
         "must_keep": sorted(name.lower() for name in brief["must_keep"]),
         "avoid": sorted(name.lower() for name in brief["avoid"]),
@@ -403,6 +482,12 @@ def brief_retrieval_text(brief: Mapping[str, Any] | None) -> str:
     plans = normalize_win_plans(brief.get("win_plans"))
     if plans:
         parts.append("win plan: " + ", ".join(WIN_PLANS[slug] for slug in plans))
+    role = normalize_commander_role(brief.get("commander_role"))
+    if role:
+        parts.append("commander role: " + COMMANDER_ROLES[role])
+    plan_cards = brief.get("plan_cards") or []
+    if plan_cards:
+        parts.append("key plan cards: " + ", ".join(str(name) for name in plan_cards))
     for role, count in brief_caps(brief).items():
         parts.append(f"max {role} {count}")
     return " ".join(parts)
@@ -421,8 +506,57 @@ def brief_prompt_payload(
             {"id": slug, "label": WIN_PLANS[slug]}
             for slug in data["win_plans"]
         ],
+        "commander_role": (
+            {"id": data["commander_role"], "label": COMMANDER_ROLES[data["commander_role"]]}
+            if data["commander_role"] else None
+        ),
+        "plan_cards": data["plan_cards"],
         "constraints": data["constraints"],
         "must_keep": data["must_keep"],
         "avoid": data["avoid"],
         "notes": data["notes"],
+    }
+
+
+def intent_status(brief: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Guardrail report: which human intent fields are present or missing.
+
+    The profile never invents intent. This report is the explicit contract the
+    UI shows: ``required`` fields block a complete profile, ``optional`` fields
+    only improve accuracy.
+    """
+    data = normalize_brief(brief)
+    fields = []
+    missing: list[str] = []
+    for definition in INTENT_FIELDS:
+        key = definition["key"]
+        value = data.get(key)
+        answered = bool(value)
+        status = "ok" if answered else (
+            "missing" if definition["required"] else "optional"
+        )
+        if definition["required"] and not answered:
+            missing.append(key)
+        fields.append({
+            "key": key,
+            "label": definition["label"],
+            "prompt": definition["prompt"],
+            "why": definition["why"],
+            "required": definition["required"],
+            "answered": answered,
+            "status": status,
+        })
+    required_total = sum(1 for item in fields if item["required"])
+    required_answered = sum(
+        1 for item in fields if item["required"] and item["answered"]
+    )
+    return {
+        "fields": fields,
+        "missing": missing,
+        "complete": not missing,
+        "requiredTotal": required_total,
+        "requiredAnswered": required_answered,
+        "optionalAnswered": sum(
+            1 for item in fields if not item["required"] and item["answered"]
+        ),
     }

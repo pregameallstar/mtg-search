@@ -20,6 +20,8 @@ Stored on the deck as `deckBrief`:
   "archetype": "aristocrats",
   "themes": ["sacrifice", "squirrels"],
   "win_plans": ["drain", "combat"],
+  "commander_role": "engine",
+  "plan_cards": ["Blood Artist", "Zulaport Cutthroat"],
   "constraints": {
     "Counterspell": 2,
     "Board Wipe": 2,
@@ -46,6 +48,8 @@ names frequently contain commas; `themes` accepts commas.
 | `archetype` | string | Included in the retrieval profile and LLM/verifier payload. |
 | `themes` | string[] | Included in retrieval, role queries, and LLM/verifier payload. |
 | `win_plans` | string[] | Declaring a non-`alt_win` plan suppresses the explicit `Win Condition` gap and credits the win-condition health component. `alt_win` keeps the explicit gap. |
+| `commander_role` | string | One of `engine`, `enabler`, `combo`, `wincon`, `support`, `none`. Feeds the Power Profile's resilience axis; required for a complete profile. |
+| `plan_cards` | string[] | The engine/payoff cards that execute the declared plan, not only the final finishers. Lets the turn goldfish measure when the plan becomes castable. Optional but recommended. |
 | `constraints` | role → int | Hard maximum counts. Core roles lower the role target; cap-only roles (`Extra Turns`, `Mass Land Denial`) flag surplus without creating a "needs more" gap. |
 | `must_keep` | string[] | Excluded from the deterministic cut shortlist and rejected by validation; also sent to the LLM and verifier. |
 | `avoid` | string[] | Excluded from candidate adds and rejected by validation; also sent to the LLM and verifier. |
@@ -92,6 +96,26 @@ stale. Saved reports also store the brief in their options for export and for
 restoring the form. `POST /api/deck/review/run` accepts the object as
 `briefData` (or `deckBrief`) alongside the free-form `brief` notes; the server
 persists it and returns it in `options.deckBrief`.
+
+## Power Profile
+
+`mtg/power_profile.py` turns the brief plus the deterministic audit into a
+six-axis radar: **Speed, Consistency, Interaction, Engine, Resilience, Warp**.
+It is not a score. Every axis records its provenance (`measured`, `simulated`,
+`declared`, `needs_input`, `needs_sim`) and its distance from a provisional
+bracket median.
+
+The guardrail is `mtg.deck_brief.intent_status(brief)`:
+
+- **Required** — `win_plans`, `commander_role`, `archetype`. A missing required
+  field leaves its dependent axes blank and marks the profile `complete: false`.
+- **Optional** — `plan_cards`. Improves the speed measurement, never blocks it.
+
+`/api/deck/analyze` returns both `intent` and `powerProfile`. The Deck Builder's
+**Power** tab renders the intent checklist, radar, axes table, and caveats, and
+can run `simulateTurns` (a mana-only goldfish) to fill the speed and consistency
+axes. The Deck Doctor form edits the same brief fields, so human intent is
+entered once and reused everywhere.
 
 ## Rollout plan
 

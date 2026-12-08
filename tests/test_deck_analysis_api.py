@@ -123,6 +123,62 @@ def test_deck_analyze_errors(client):
     assert client.post("/api/deck/analyze", json={"name": "Missing"}).status_code == 404
 
 
+def test_deck_analyze_reports_missing_intent(client):
+    deck = {
+        "name": "No Brief",
+        "commander": {"name": "Alela, Artful Provocateur"},
+        "cards": [{"name": "Sol Ring", "quantity": 1}],
+        "sections": {},
+    }
+    data = client.post("/api/deck/analyze", json={"deck": deck}).get_json()
+    assert data["intent"]["complete"] is False
+    assert set(data["intent"]["missing"]) == {"win_plans", "commander_role", "archetype"}
+    profile = data["powerProfile"]
+    assert len(profile["axes"]) == 6
+    axes = {axis["key"]: axis for axis in profile["axes"]}
+    assert axes["speed"]["status"] == "needs_input"
+    assert axes["consistency"]["status"] == "ok"
+
+
+def test_deck_analyze_complete_intent_with_sim(client):
+    deck = {
+        "name": "Combo Deck",
+        "commander": {"name": "Alela, Artful Provocateur"},
+        "cards": [
+            {"name": "Sol Ring", "quantity": 1},
+            {"name": "Rhystic Study", "quantity": 1},
+            {"name": "Wrath of God", "quantity": 1},
+        ],
+        "sections": {},
+        "deckBrief": {
+            "version": 1,
+            "archetype": "combo",
+            "win_plans": ["combo"],
+            "commander_role": "engine",
+            "plan_cards": ["Rhystic Study"],
+        },
+    }
+    response = client.post("/api/deck/analyze", json={
+        "deck": deck,
+        "options": {
+            "sim": {
+                "simulations": 1000,
+                "plan": {"medianTurn": 7},
+                "commander": {"medianTurn": 5},
+                "metrics": {"keepRate": 0.88, "colorScrewRate": 0.03},
+            },
+        },
+    })
+    data = response.get_json()
+    assert data["intent"]["complete"] is True
+    profile = data["powerProfile"]
+    axes = {axis["key"]: axis for axis in profile["axes"]}
+    assert axes["speed"]["source"] == "simulated"
+    assert axes["speed"]["value"] is not None
+    assert axes["resilience"]["source"] == "declared"
+    assert profile["readiness"]["complete"] is True
+
+
 def test_deck_analyze_guideline(client, tmp_path, monkeypatch):
     monkeypatch.setattr(deck_analysis, "DECKS_DIR", str(tmp_path))
     monkeypatch.setattr(deck_analysis, "TEMPLATES_DIR", str(tmp_path / "templates"))

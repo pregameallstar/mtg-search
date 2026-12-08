@@ -5,7 +5,7 @@ import os
 import re
 import sys
 import urllib.request
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urlparse
 
 
 def _parse_json(text):
@@ -177,37 +177,96 @@ class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
         return new_req
 
 
-def fetch_models(base_url, api_key):
-    """Return [{"id": ..., "name": ...}] from the endpoint.
+def _model_urls(base_url: str) -> list[str]:
+    """Candidate model-list endpoints for OpenAI, Ollama, and Unsloth Studio.
 
-    Tries both OpenAI /v1/models and Ollama /api/tags formats.
+    Studio's OpenAI-compatible models live at ``/v1/models`` even when the
+    configured base URL is the Studio root (``http://host:8888``), so try the
+    ``/v1`` form first when the base URL does not already end in ``/v1``.
+    Studio's ``/v1/models`` only lists *loaded* models; the ``/api/models/*``
+    routes expose the downloaded/default catalog, so they are queried too.
+    """
+    base = base_url.rstrip("/")
+    root = base[:-3].rstrip("/") if base.endswith("/v1") else base
+    if base.endswith("/v1"):
+        urls = [base + "/models", base + "/api/tags"]
+    else:
+        urls = [base + "/v1/models", base + "/models", base + "/api/tags"]
+    urls += [
+        root + "/api/models/local",
+        root + "/api/models/cached-models",
+        root + "/api/models/list",
+    ]
+    out = []
+    for url in urls:
+        if url not in out:
+            out.append(url)
+    return out
+
+
+def _models_from_payload(data) -> list[dict]:
+    """Normalize OpenAI ``data``, Ollama ``models``, or Studio ``cached`` rows."""
+    items = []
+    if isinstance(data, dict):
+        for key in ("data", "models", "cached"):
+            value = data.get(key)
+            if isinstance(value, list):
+                items = value
+                break
+    elif isinstance(data, list):
+        items = data
+    out = []
+    seen = set()
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        model_id = (
+            item.get("id") or item.get("name")
+            or item.get("repo_id") or item.get("model")
+            or item.get("model_path") or item.get("path")
+        )
+        if not model_id or model_id in seen:
+            continue
+        seen.add(model_id)
+        entry = {"id": model_id, "name": item.get("name") or model_id}
+        if "loaded" in item:
+            entry["loaded"] = bool(item.get("loaded"))
+        out.append(entry)
+    return sorted(out, key=lambda entry: entry["id"])
+
+
+def fetch_models(base_url, api_key):
+    """Return [{"id", "name", "loaded"?}] from the endpoint.
+
+    Tries the OpenAI ``/v1/models`` shape (including Unsloth Studio), the
+    unprefixed ``/models`` form, Ollama ``/api/tags``, and Studio's downloaded
+    catalog routes. ``/v1/models`` is treated as the loaded set; Studio's
+    ``/api/models/*`` routes are treated as available-but-not-loaded.
     """
     opener = urllib.request.build_opener(_SafeRedirectHandler)
 
-    urls = [
-        urljoin(base_url.rstrip("/") + "/", "models"),
-        urljoin(base_url.rstrip("/") + "/", "api/tags"),
-    ]
     last_err = None
-    for url in urls:
+    saw_response = False
+    for url in _model_urls(base_url):
         try:
             req = urllib.request.Request(url)
             if api_key:
                 req.add_header("Authorization", f"Bearer {api_key}")
             with opener.open(req, timeout=10) as resp:
                 data = json.loads(resp.read())
-                # OpenAI format: {"object": "list", "data": [{"id": "gpt-4o", ...}]}
-                if "data" in data and isinstance(data["data"], list):
-                    return sorted(
-                        [{"id": m["id"], "name": m["id"]} for m in data["data"] if m.get("id")],
-                        key=lambda x: x["id"],
-                    )
-                # Ollama format: {"models": [{"name": "llama3.1:8b", ...}]}
-                if "models" in data and isinstance(data["models"], list):
-                    return sorted(
-                        [{"id": m["name"], "name": m["name"]} for m in data["models"] if m.get("name")],
-                        key=lambda x: x["id"],
-                    )
+            saw_response = True
+            models = _models_from_payload(data)
+            if not models:
+                continue
+            if "/api/models/" in url:
+                for model in models:
+                    model.setdefault("loaded", False)
+            elif url.endswith("/v1/models"):
+                for model in models:
+                    model.setdefault("loaded", True)
+            return models
         except Exception as e:
             last_err = e
+    if saw_response:
+        return []
     raise last_err or RuntimeError("No models found at base URL")

@@ -7,11 +7,13 @@ services:
         - GID=${HOST_GID:-1000}
     container_name: mtg-search
     # Host-side bind address. Loopback by default; set BIND_ADDR=0.0.0.0 to
-    # deliberately expose the services on the LAN.
+    # deliberately expose every service on the LAN. MCP_BIND_ADDR overrides the
+    # bind for the two MCP ports only, so a remote MCP client (e.g. Unsloth)
+    # can connect without also exposing the unauthenticated Flask UI.
     ports:
       - "${BIND_ADDR:-127.0.0.1}:${PORT:-5000}:5000"
-      - "${BIND_ADDR:-127.0.0.1}:${MCP_SSE_PORT:-8765}:8765"
-      - "${BIND_ADDR:-127.0.0.1}:${MCPO_PORT:-8000}:8000"
+      - "${MCP_BIND_ADDR:-${BIND_ADDR:-127.0.0.1}}:${MCP_SSE_PORT:-8765}:8765"
+      - "${MCP_BIND_ADDR:-${BIND_ADDR:-127.0.0.1}}:${MCPO_PORT:-8000}:8000"
     volumes:
       - ./AllPrintings.sqlite:/app/AllPrintings.sqlite
       - ./rules.sqlite:/app/rules.sqlite
@@ -48,6 +50,10 @@ services:
       - MCP_HOST=${MCP_HOST:-0.0.0.0}
       - MCPO_PORT=${MCPO_PORT:-8000}
       - MCP_CORS_ORIGINS=${MCP_CORS_ORIGINS:-}
+      # Pass through the DNS-rebinding allowlists; without these the MCP server
+      # answers a remote client with HTTP 421 Invalid Host header.
+      - MCP_ALLOWED_HOSTS=${MCP_ALLOWED_HOSTS:-}
+      - MCP_ALLOWED_ORIGINS=${MCP_ALLOWED_ORIGINS:-}
       - FLASK_HOST=${FLASK_HOST:-0.0.0.0}
       - MAX_UPLOAD_BYTES=${MAX_UPLOAD_BYTES:-2147483648}
     restart: unless-stopped

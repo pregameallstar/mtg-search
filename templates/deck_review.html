@@ -58,6 +58,22 @@
                 <input id="review-themes" maxlength="240"
                        placeholder="sacrifice, squirrels, artifacts">
             </label>
+            <label>Commander role <span class="review-required" title="Required for the Power Profile">*</span>
+                <select id="review-commander-role" title="What job does the commander do?">
+                    <option value="">Choose…</option>
+                    <option value="engine">Engine / repeatable value</option>
+                    <option value="enabler">Enabler / synergy payoff</option>
+                    <option value="combo">Combo piece</option>
+                    <option value="wincon">Win condition</option>
+                    <option value="support">Support / utility</option>
+                    <option value="none">Not central to the plan</option>
+                </select>
+            </label>
+            <label>Key plan cards
+                <input id="review-plan-cards" maxlength="500"
+                       title="Separate multiple cards with semicolons"
+                       placeholder="Thassa's Oracle; Demonic Consultation">
+            </label>
             <label>Must keep
                 <input id="review-must-keep" maxlength="500"
                        title="Separate multiple cards with semicolons"
@@ -86,6 +102,11 @@
                 <textarea id="review-brief" rows="4" maxlength="4000"
                           placeholder="Strategy, theme, or Rule 0 context. Structured fields above drive the deterministic audit; notes are extra context for the LLM.">{{ selected_brief }}</textarea>
             </label>
+            <p class="review-intent-note">
+                <strong>Required for the Power Profile:</strong> archetype, at least one win plan,
+                and the commander role. Key plan cards are optional, but they let the goldfish
+                measure when the plan actually comes online.
+            </p>
         </div>
     </div>
 
@@ -125,6 +146,8 @@
     var briefInput = document.getElementById('review-brief');
     var archetypeInput = document.getElementById('review-archetype');
     var themesInput = document.getElementById('review-themes');
+    var commanderRoleInput = document.getElementById('review-commander-role');
+    var planCardsInput = document.getElementById('review-plan-cards');
     var mustKeepInput = document.getElementById('review-must-keep');
     var avoidInput = document.getElementById('review-avoid');
     var briefTouched = false;
@@ -206,6 +229,10 @@
         if (briefInput) briefInput.value = String(notes || data.notes || '');
         if (archetypeInput) archetypeInput.value = data.archetype || '';
         if (themesInput) themesInput.value = listToText(data.themes);
+        if (commanderRoleInput) {
+            commanderRoleInput.value = String(data.commander_role || '');
+        }
+        if (planCardsInput) planCardsInput.value = listToText(data.plan_cards, '; ');
         if (mustKeepInput) mustKeepInput.value = listToText(data.must_keep, '; ');
         if (avoidInput) avoidInput.value = listToText(data.avoid, '; ');
         var plans = Array.isArray(data.win_plans) ? data.win_plans : [];
@@ -265,6 +292,8 @@
             archetype: archetypeInput ? archetypeInput.value.trim() : '',
             themes: parseListInput(themesInput ? themesInput.value : ''),
             win_plans: plans,
+            commander_role: commanderRoleInput ? commanderRoleInput.value : '',
+            plan_cards: parseCardListInput(planCardsInput ? planCardsInput.value : ''),
             constraints: constraints,
             must_keep: parseCardListInput(mustKeepInput ? mustKeepInput.value : ''),
             avoid: parseCardListInput(avoidInput ? avoidInput.value : ''),
@@ -476,6 +505,34 @@
         html += '<div class="review-bracket">Bracket ' + esc(bracket.estimate != null ? bracket.estimate : '—') +
             (salt.score != null ? ' · Salt ' + esc(salt.score) : '') + '</div></div>';
         html += '</div>';
+
+        var brief = options.deckBrief || {};
+        var roleLabels = {
+            engine: 'Engine / value', enabler: 'Enabler / synergy',
+            combo: 'Combo piece', wincon: 'Win condition',
+            support: 'Support', none: 'Not central'
+        };
+        var planLabels = {
+            combat: 'Combat', commander_damage: 'Commander damage', combo: 'Combo',
+            drain: 'Drain', mill: 'Mill', alt_win: 'Alternate win', other: 'Other'
+        };
+        var intentBits = [];
+        if (brief.archetype) intentBits.push('archetype ' + brief.archetype);
+        if (Array.isArray(brief.win_plans) && brief.win_plans.length) {
+            intentBits.push('win plan ' + brief.win_plans.map(function (plan) {
+                return planLabels[plan] || plan;
+            }).join(', '));
+        }
+        if (brief.commander_role) {
+            intentBits.push('commander ' + (roleLabels[brief.commander_role] || brief.commander_role));
+        }
+        if (Array.isArray(brief.plan_cards) && brief.plan_cards.length) {
+            intentBits.push('plan cards ' + brief.plan_cards.join(', '));
+        }
+        if (intentBits.length) {
+            html += '<p class="review-intent-used"><strong>Power intent used:</strong> ' +
+                esc(intentBits.join(' · ')) + '</p>';
+        }
 
         // Deterministic audit: counts, curve, legality, health components.
         html += '<section><h3>Deterministic audit</h3>';

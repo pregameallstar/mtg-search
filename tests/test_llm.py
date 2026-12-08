@@ -102,3 +102,121 @@ class TestParseJson:
         assert len(result["weaknesses"]) == 2
         assert "Token generation is efficient" in result["strengths"]
         assert "Slow to set up" in result["weaknesses"]
+
+
+class _FakeResponse:
+    def __init__(self, payload):
+        self._payload = payload
+
+    def read(self):
+        return json.dumps(self._payload).encode()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+class _FakeOpener:
+    def __init__(self, responses):
+        self.responses = responses
+        self.urls = []
+
+    def open(self, req, timeout=10):
+        url = req.full_url
+        self.urls.append(url)
+        if url not in self.responses:
+            raise RuntimeError("404 for " + url)
+        return _FakeResponse(self.responses[url])
+
+
+def test_model_urls_include_v1_for_studio_root():
+    urls = llm._model_urls("http://studio:8888")
+    assert urls[0] == "http://studio:8888/v1/models"
+    assert "http://studio:8888/models" in urls
+
+
+def test_model_urls_respect_an_existing_v1_suffix():
+    urls = llm._model_urls("http://studio:8888/v1/")
+    assert urls[0] == "http://studio:8888/v1/models"
+    assert "http://studio:8888/v1/api/tags" in urls
+
+
+def test_models_from_payload_keeps_the_loaded_flag():
+    models = llm._models_from_payload({
+        "data": [
+            {"id": "Qwen3-8B", "loaded": True},
+            {"id": "Llama-3.1-8B", "loaded": False},
+        ],
+    })
+    assert models == [
+        {"id": "Llama-3.1-8B", "name": "Llama-3.1-8B", "loaded": False},
+        {"id": "Qwen3-8B", "name": "Qwen3-8B", "loaded": True},
+    ]
+
+
+def test_fetch_models_tries_v1_when_the_base_is_a_studio_root(monkeypatch):
+    opener = _FakeOpener({
+        "http://studio:8888/v1/models": {
+            "data": [{"id": "Qwen3-8B", "loaded": True}],
+        },
+    })
+    monkeypatch.setattr(llm.urllib.request, "build_opener", lambda *a, **k: opener)
+    models = llm.fetch_models("http://studio:8888", "key")
+    assert models == [{"id": "Qwen3-8B", "name": "Qwen3-8B", "loaded": True}]
+    assert opener.urls[0] == "http://studio:8888/v1/models"
+
+
+def test_fetch_models_continues_past_an_empty_list(monkeypatch):
+    opener = _FakeOpener({
+        "http://x/v1/models": {"data": []},
+        "http://x/models": {"data": []},
+        "http://x/api/tags": {"models": [{"name": "llama3"}]},
+    })
+    monkeypatch.setattr(llm.urllib.request, "build_opener", lambda *a, **k: opener)
+    assert llm.fetch_models("http://x", "") == [{"id": "llama3", "name": "llama3"}]
+
+
+def test_fetch_models_returns_empty_when_the_endpoint_has_no_models(monkeypatch):
+    opener = _FakeOpener({"http://x/v1/models": {"data": []}})
+    monkeypatch.setattr(llm.urllib.request, "build_opener", lambda *a, **k: opener)
+    assert llm.fetch_models("http://x", "") == []
+
+
+def test_model_urls_include_studio_catalog_endpoints():
+    urls = llm._model_urls("http://studio:8888/v1")
+    assert "http://studio:8888/api/models/list" in urls
+    assert "http://studio:8888/api/models/local" in urls
+    assert "http://studio:8888/api/models/cached-models" in urls
+
+
+def test_models_from_payload_reads_cached_repo_rows():
+    assert llm._models_from_payload({
+        "cached": [{"repo_id": "org/model", "size_bytes": 1}],
+    }) == [{"id": "org/model", "name": "org/model"}]
+
+
+def test_fetch_models_marks_v1_models_loaded(monkeypatch):
+    opener = _FakeOpener({
+        "http://studio:8888/v1/models": {
+            "data": [{"id": "loaded-model"}],
+        },
+    })
+    monkeypatch.setattr(llm.urllib.request, "build_opener", lambda *a, **k: opener)
+    models = llm.fetch_models("http://studio:8888", "key")
+    assert models == [{"id": "loaded-model", "name": "loaded-model", "loaded": True}]
+
+
+def test_fetch_models_marks_studio_catalog_models_not_loaded(monkeypatch):
+    opener = _FakeOpener({
+        "http://studio:8888/v1/models": {"data": []},
+        "http://studio:8888/api/models/local": {
+            "models": [{"id": "downloaded-model"}],
+        },
+    })
+    monkeypatch.setattr(llm.urllib.request, "build_opener", lambda *a, **k: opener)
+    models = llm.fetch_models("http://studio:8888", "key")
+    assert models == [
+        {"id": "downloaded-model", "name": "downloaded-model", "loaded": False},
+    ]

@@ -16,6 +16,8 @@
             <button class="tool-tab-btn" data-tool="similarity">Similarity</button>
             <button class="tool-tab-btn" data-tool="eval">Commander Eval</button>
             <button class="tool-tab-btn" data-tool="templates">Templates</button>
+            <button class="tool-tab-btn" data-tool="hand-sim">Hand Sim</button>
+            <button class="tool-tab-btn" data-tool="power">Power</button>
             <button class="tool-tab-btn" data-tool="outline">Outline</button>
             <button class="tool-tab-btn" data-tool="review">Deck Doctor</button>
             <button class="tool-tab-btn" data-tool="history">History</button>
@@ -252,6 +254,168 @@
                     <option value="">None</option>
                 </select>
                 <div id="deck-template-guideline-preview" style="margin-top:0.5rem; font-size:0.78rem; color:var(--text-dim);"></div>
+            </div>
+
+            {# ── Hand Simulator Tool ── #}
+            <div class="tool-content" data-tool="hand-sim" hidden>
+                <p style="font-size:0.85rem; color:var(--text-dim); margin-bottom:0.75rem;">
+                    Run a Monte Carlo simulation of opening hands from the current
+                    main deck. Tracks lands and the same role categories used by
+                    deck analysis, plus any deck tags you choose, with optional
+                    mulligans and a first-turn draw.
+                </p>
+
+                <form id="hand-sim-form" class="deck-search-form" autocomplete="off">
+                    <fieldset><legend>Simulation</legend>
+                        <div class="hand-sim-field">
+                            <label for="hand-sim-count">Games</label>
+                            <select id="hand-sim-count">
+                                <option value="1000">1,000</option>
+                                <option value="10000" selected>10,000</option>
+                                <option value="50000">50,000</option>
+                                <option value="100000">100,000</option>
+                            </select>
+                        </div>
+                        <div class="hand-sim-field">
+                            <label for="hand-sim-min-lands">Mulligan if fewer than</label>
+                            <select id="hand-sim-min-lands">
+                                <option value="0">off</option>
+                                <option value="1">1</option>
+                                <option value="2" selected>2</option>
+                                <option value="3">3</option>
+                                <option value="4">4</option>
+                                <option value="5">5</option>
+                            </select>
+                            <span>lands</span>
+                        </div>
+                        <div class="hand-sim-field">
+                            <label for="hand-sim-max-mull">Max mulligans</label>
+                            <select id="hand-sim-max-mull">
+                                <option value="0">0</option>
+                                <option value="1" selected>1</option>
+                                <option value="2">2</option>
+                                <option value="3">3</option>
+                                <option value="4">4</option>
+                            </select>
+                        </div>
+                        <div class="hand-sim-color-mins">
+                            <div class="hand-sim-color-mins-label">Mulligan color minimums</div>
+                            <div class="hand-sim-color-grid">
+                                {% for c, name in [('W','White'),('U','Blue'),('B','Black'),('R','Red'),('G','Green'),('C','Colorless')] %}
+                                <label class="hand-sim-color-min">
+                                    <span class="hand-sim-color-dot hand-sim-color-{{ c|lower }}"></span>
+                                    <span>{{ name }}</span>
+                                    <input type="number" id="hand-sim-min-{{ c|lower }}" min="0" max="7" value="0" title="Minimum {{ name }} lands">
+                                </label>
+                                {% endfor %}
+                            </div>
+                        </div>
+                        <div class="hand-sim-field">
+                            <label for="hand-sim-keep">Keep runs</label>
+                            <input type="number" id="hand-sim-keep" min="1" max="50" value="5" title="Number of runs to keep per deck">
+                        </div>
+                        <label class="hand-sim-check">
+                            <input type="checkbox" id="hand-sim-free" checked>
+                            Free first mulligan
+                        </label>
+                        <label class="hand-sim-check">
+                            <input type="checkbox" id="hand-sim-draw-first" checked>
+                            Draw for turn 1 (on the draw)
+                        </label>
+                        <div id="hand-sim-tag-roles" class="hand-sim-tag-roles" hidden>
+                            <div class="hand-sim-tag-roles-label">Tag roles</div>
+                            <div id="hand-sim-tag-role-list" class="hand-sim-tag-role-list"></div>
+                        </div>
+                        <div class="hand-sim-adjustments">
+                            <div class="hand-sim-adjust-head">
+                                <div class="hand-sim-adjust-title">
+                                    Deck adjustments
+                                    <span class="hand-sim-sandbox-badge">Sandbox</span>
+                                </div>
+                                <button type="button" id="hand-sim-adjust-reset" class="btn-deck-action btn-secondary">Reset</button>
+                            </div>
+                            <p class="hand-sim-note">Simulate adding or removing cards without changing your saved deck. The effective deck must stay within the 100-card limit.</p>
+                            <div class="hand-sim-adjust-grid">
+                                <div class="hand-sim-adjust-column" id="hand-sim-added-zone" data-drop-label="Drop to add card">
+                                    <h4 class="hand-sim-adjust-subtitle">Added Cards</h4>
+                                    <div class="hand-sim-adjust-add">
+                                        <div class="hand-sim-adjust-input-wrap">
+                                            <input type="text" id="hand-sim-add-input" placeholder="Any card name…" autocomplete="off">
+                                            <ul id="hand-sim-add-autocomplete" class="autocomplete-list" hidden></ul>
+                                        </div>
+                                        <input type="number" id="hand-sim-add-qty" value="1" min="1" max="99" title="Copies to add">
+                                        <button type="button" id="hand-sim-add-btn" class="btn-deck-action">Add</button>
+                                    </div>
+                                    <div id="hand-sim-added-list" class="hand-sim-adjust-list"></div>
+                                </div>
+                                <div class="hand-sim-adjust-column" id="hand-sim-removed-zone" data-drop-label="Drop to remove card">
+                                    <h4 class="hand-sim-adjust-subtitle">Removed Cards</h4>
+                                    <div class="hand-sim-adjust-add">
+                                        <div class="hand-sim-adjust-input-wrap">
+                                            <input type="text" id="hand-sim-remove-input" placeholder="Search your deck…" autocomplete="off">
+                                            <ul id="hand-sim-remove-autocomplete" class="autocomplete-list" hidden></ul>
+                                        </div>
+                                        <input type="number" id="hand-sim-remove-qty" value="1" min="1" max="99" title="Copies to remove">
+                                        <button type="button" id="hand-sim-remove-btn" class="btn-deck-action">Remove</button>
+                                    </div>
+                                    <div id="hand-sim-removed-list" class="hand-sim-adjust-list"></div>
+                                </div>
+                            </div>
+                            <div id="hand-sim-adjust-summary" class="hand-sim-adjust-summary"></div>
+                        </div>
+                        <details class="search-help" style="margin-top:0.5rem;font-size:0.78rem;color:var(--text-dim)">
+                            <summary>Advanced</summary>
+                            <div class="hand-sim-field" style="margin-top:0.4rem">
+                                <label for="hand-sim-seed">Seed</label>
+                                <input type="text" id="hand-sim-seed" inputmode="numeric" placeholder="random">
+                            </div>
+                            <p style="margin-top:0.35rem">
+                                Mulligans use London rules: draw 7, bottom one card per
+                                mulligan taken (the free first mulligan bottoms nothing).
+                                Bottomed cards are random. Role categories can overlap:
+                                one card may count as Ramp and Card Draw at the same time.
+                            </p>
+                        </details>
+                    </fieldset>
+
+                    <div class="advanced-actions">
+                        <button type="submit" id="hand-sim-run">Run Simulation</button>
+                    </div>
+                </form>
+
+                <div id="hand-sim-status" class="hand-sim-status"></div>
+                <div id="hand-sim-results" hidden></div>
+                <div id="hand-sim-history" class="hand-sim-history">
+                    <div class="hand-sim-history-head">
+                        <h3>Run history <span id="hand-sim-history-count"></span></h3>
+                        <button type="button" id="hand-sim-history-clear" class="btn-deck-action btn-secondary">Clear</button>
+                    </div>
+                    <div id="hand-sim-history-list"></div>
+                </div>
+            </div>
+
+            {# ── Power Profile Tool ── #}
+            <div class="tool-content" data-tool="power" hidden>
+                <p class="power-intro">
+                    A radar, not a score. The deck list supplies the measured axes;
+                    you supply the intent the code cannot infer. Missing required
+                    fields leave the dependent axes blank instead of guessing.
+                </p>
+                <div id="power-intent" class="power-intent"></div>
+                <p class="power-note">
+                    Intent is shared with Deck Doctor. Changes here update this session's
+                    profile; <a id="power-doctor-link" href="/deck-review">save them in Deck Doctor</a>.
+                </p>
+                <div class="power-actions">
+                    <button type="button" id="power-run" class="btn-deck-action">Run goldfish &amp; refresh</button>
+                    <span id="power-status" class="power-status"></span>
+                </div>
+                <div id="power-readiness" class="power-readiness"></div>
+                <div id="power-sim" class="power-sim"></div>
+                <div id="power-radar" class="power-radar"></div>
+                <div id="power-axes"></div>
+                <div id="power-commentary" class="power-commentary"></div>
+                <ul id="power-caveats" class="power-caveats"></ul>
             </div>
 
             {# ── Deck Outline Tool ── #}
@@ -549,7 +713,8 @@
     // Config from Flask session — consumed by deck-builder.js
     window._mtgConfig = {
         pricingStore: {{ pricing_store | tojson }},
-        historyWarningDays: {{ history_warning_days|int }}
+        historyWarningDays: {{ history_warning_days|int }},
+        defaultRoles: {{ default_roles | tojson }}
     };
 </script>
 <script src="{{ url_for('static', filename='context-menu.js') }}"></script>
