@@ -113,11 +113,12 @@ def test_simulated_speed_uses_plan_turn_and_scales_with_bracket():
     axes = _by_key(profile)
     assert axes["speed"]["source"] == "simulated"
     assert axes["speed"]["value"] == round((12 - 6) / 9, 3)
-    assert axes["speed"]["bracketMedian"] == BASELINES["speed"][3]
+    assert axes["speed"]["bracketReference"] == BASELINES["speed"][3]
     assert axes["consistency"]["source"] == "simulated"
     assert profile["sim"]["planMedianTurn"] == 6
     assert profile["sim"]["keepRate"] == 0.9
     assert profile["readiness"]["complete"] is True
+    assert profile["baselineSource"] == "provisional_anchor_table"
 
 
 def test_commander_resilience_rewards_alternate_wincons_and_protection():

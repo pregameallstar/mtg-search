@@ -270,3 +270,11 @@ def test_review_prompt_includes_power_intent():
     assert '"commander_role"' in prompt
     assert '"engine"' in prompt
     assert "Sol Ring" in prompt
+
+
+def test_llm_error_hint_explains_a_405_base_url_problem():
+    hint = review._llm_error_hint(
+        "Error code: 405 - {'detail': 'Method Not Allowed'}"
+    )
+    assert "405" in hint or "request method" in hint
+    assert "/v1" in hint

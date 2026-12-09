@@ -428,7 +428,9 @@ def _goldfish(seed=1, signature="sig-1"):
 
 
 def test_deck_goldfish_endpoint_saves_and_replaces(client, tmp_path):
-    assert client.post("/api/deck/save", json=_deck()).get_json()["success"] is True
+    save = client.post("/api/deck/save", json=_deck()).get_json()
+    assert save["success"] is True
+    saved_hash = save["hash"]
     path = tmp_path / "decks" / "Deck_A.json"
 
     first = client.post("/api/deck/goldfish", json={
@@ -440,6 +442,7 @@ def test_deck_goldfish_endpoint_saves_and_replaces(client, tmp_path):
     assert saved["goldfish"]["signature"] == "sig-1"
     assert saved["goldfish"]["result"]["seed"] == 1
     assert saved["goldfish"]["updatedAt"]
+    assert saved["goldfish"]["deckHash"] == saved_hash
 
     second = client.post("/api/deck/goldfish", json={
         "name": "Deck A",

@@ -51,6 +51,7 @@ The app is a Flask monolith backed by SQLite and JSON files on disk. It has no J
 - Guideline templates that define target counts for categories such as Lands, Ramp, Removal, and Card Draw.
 - Deterministic deck analysis: mana curve, role coverage, structural health, legality, bracket/salt estimate, and per-card role evidence.
 - Power Profile: a six-axis radar (Speed, Consistency, Interaction, Engine, Resilience, Warp) with human-declared intent and a local goldfish for mana and color feasibility. See [Power Profile](#power-profile).
+- Deck Deep Dive: one self-contained HTML report combining the audit, Power Profile, saved goldfish, Deck Doctor candidates, and saved commander evaluation. Deterministic first, AI commentary on demand.
 - Deck history: change timeline, snapshots, restore, and current-vs-snapshot diffs.
 - Compare two saved decks, including commander, counts, role deltas, health, and bracket changes.
 
@@ -59,6 +60,12 @@ The app is a Flask monolith backed by SQLite and JSON files on disk. It has no J
 The Deck Builder's **Power** tab presents a six-axis radar — **Speed, Consistency, Interaction, Engine, Resilience, and Warp** — instead of a single score. Each axis records where its value came from: `measured` from the deck list, `simulated` by the goldfish, `declared` by you, or blank when a required intent field is missing. The required inputs are the deck's archetype, at least one win plan, and the commander's role; key plan cards are optional.
 
 The **Run goldfish & refresh** button is a local Monte Carlo simulation, not a game engine. It runs 2,000 games. Each starts from a seven-card hand with London mulligans, then draws and plays one land per turn while measuring land drops, color availability, commander castability, color screw, and when the declared plan becomes castable. That is why it returns almost instantly: it is a **land-and-mana feasibility check** with no opponents, spell effects, ramp, or spending decisions. Treat the result as an optimistic bound; ramp-heavy decks are understated. The latest run is saved on the deck and replaced each time — there is no goldfish history. The simulation output is sent to `/api/deck/analyze`, where the deterministic audit fills the remaining axes. At 2,000 games, sampling error is roughly ±1 percentage point.
+
+### Deck Deep Dive
+
+The **Deck Deep Dive** page (`/deck-deep-dive`) builds a single self-contained HTML presentation from the existing tools: executive summary, Power Profile radar and commentary, mana/consistency, roles and interaction, bracket/salt signals, Deck Doctor audit and candidates, saved commander evaluation, and upgrade candidates. It embeds the commander and a few key cards as images and records provenance (deck/brief fingerprints, goldfish seed, roles/profile versions, LLM model).
+
+The first pass is deterministic and instant. The optional **AI commentary** pass runs Deck Doctor with the configured LLM as a progress-tracked job; if the LLM is unavailable, the deterministic report is still produced and the failure is noted. A readiness checklist shows which inputs are already complete, which run automatically, and which are recommended or optional (for example the saved goldfish and Commander Eval). Reports and manifests are saved under `deck_deep_dives/` and marked stale when the deck, brief, or saved goldfish changes.
 
 ### Similarity
 
@@ -308,6 +315,7 @@ See [`.env.example`](.env.example) for the complete annotated template.
 | Deck Builder | `/deck-builder` | Build and analyze decks |
 | Saved Decks | `/saved-decks` | Browse, import, and delete saved decks |
 | Deck Doctor | `/deck-review?deck=<name>` | Audit and review a saved deck |
+| Deck Deep Dive | `/deck-deep-dive?deck=<name>` | Build a presentation report from the deck's tools |
 | Compare Decks | `/compare-decks` | Diff two saved decks |
 | Card Templates | `/card-templates` | Manage card packages and guideline templates |
 | Similarity | `/similar` | Find mechanically similar cards |
@@ -344,6 +352,7 @@ Other runtime stores:
 card_templates/    card and guideline templates
 eval_reports/      saved Commander Eval reports
 deck_reviews/      saved Deck Doctor reports
+deck_deep_dives/   saved deep-dive manifests and HTML reports
 prices/            Scryfall price cache
 images/            cached card images
 embeddings/        semantic index
@@ -442,6 +451,7 @@ mtg/
     decks.py            Deck Builder, Saved Decks, deck/history APIs
     deck_analysis.py    Role and deterministic deck-analysis APIs
     deck_review.py      Deck Doctor routes and jobs
+    deep_dive.py        Deck Deep Dive page, jobs, and export
     deck_versions.py    Deck versions, diffs, and comparisons
     templates_bp.py     Card and guideline templates
     tags.py             Global tag catalog
@@ -456,6 +466,8 @@ mtg/
   deck_enrich.py        Deck card enrichment from SQLite
   deck_brief.py         Structured Deck Brief schema
   power_profile.py      Six-axis power profile and intent guardrails
+  deep_dive.py          Deep-dive manifest, storage, and report generation
+  deep_dive_html.py     Self-contained HTML renderer for deep dives
   deck_review.py        Deck Doctor pipeline
   deck_versions.py      Snapshot and comparison logic
   similarity.py         TF-IDF similarity engine

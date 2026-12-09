@@ -21,6 +21,7 @@ services:
       - ./images:/app/images
       - ./eval_reports:/app/eval_reports
       - ./deck_reviews:/app/deck_reviews
+      - ./deck_deep_dives:/app/deck_deep_dives
       - ./prompt_store:/app/prompt_store
       - ./chat_data:/app/chat_data
       - ./.secret_key:/app/.secret_key

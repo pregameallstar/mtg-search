@@ -25,6 +25,7 @@ from mtg.deck_brief import (
     brief_to_deck,
     normalize_brief,
 )
+from mtg.deep_dive import saved_report_summary
 from mtg.deck_stats import DEFAULT_ROLE_TARGETS
 from mtg.images import is_scryfall_id
 from mtg.roles import ROLES_VERSION, classify_roles
@@ -79,6 +80,12 @@ def deck_builder_page():
 def saved_decks_page():
     """Saved Decks — grid view of all locally saved decks."""
     decks = _list_json_files(DECKS_DIR, skip_names=("_tags.json",))
+    for deck in decks:
+        if isinstance(deck, dict):
+            try:
+                deck["_deepDive"] = saved_report_summary(deck.get("name", ""), deck)
+            except Exception:
+                deck["_deepDive"] = {"available": False}
     return render_template("saved_decks.html", decks=decks)
 
 
@@ -293,6 +300,7 @@ def api_deck_goldfish_save():
             if goldfish is None:
                 deck.pop("goldfish", None)
             else:
+                goldfish["deckHash"] = deck_save_hash(deck)
                 deck["goldfish"] = goldfish
             write_json_atomic(fpath, deck)
             return jsonify({

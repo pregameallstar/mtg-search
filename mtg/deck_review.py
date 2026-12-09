@@ -568,6 +568,13 @@ def _llm_error_hint(message: str) -> str:
             "The LLM endpoint rejected the API key. Check the key on the "
             f"Configuration page. Backend said: {text}"
         )
+    if "405" in text or "method not allowed" in lowered:
+        return (
+            "The LLM endpoint rejected the request method. The Base URL is "
+            "usually the API root ending in /v1 (for example "
+            "http://host:8888/v1), not /chat/completions. Backend said: "
+            f"{text}"
+        )
     if "connection" in lowered and ("refused" in lowered or "failed" in lowered):
         return (
             "The app could not reach the LLM endpoint. Check the base URL and "

@@ -406,7 +406,7 @@ now wired into `renderSections`/`renderAll`.
 Advisory, not official. `build_power_profile(audit, brief, sim=…)` returns six
 axes (Speed, Consistency, Interaction, Engine, Resilience, Warp), each with a
 value, `source` (`measured` / `simulated` / `declared` / `needs_input` /
-`needs_sim`), a provisional bracket median, and a delta. `Warp` is a caution
+`needs_sim`), a provisional bracket reference anchor (not an empirical median), and a delta. `Warp` is a caution
 axis: higher means more table-warping, not better.
 
 The intent guardrail lives in `mtg.deck_brief.intent_status()`: `win_plans`,
@@ -422,6 +422,22 @@ history. The field is excluded from version snapshots and from the
 optimistic-concurrency hash, and the full-deck save preserves the on-disk copy.
 The client compares `signature` (decklist + plan cards + commander role) before
 feeding a saved run back into the profile.
+
+### 6.4.2 Deck Deep Dive — `mtg/deep_dive.py` + `mtg/deep_dive_html.py`
+
+`/deck-deep-dive` composes existing tools into one report rather than adding a
+new analysis engine. `generate_report()` enriches the deck, runs
+`analyze_deck`, `candidate_adds` / `cut_candidates`, `build_power_profile`
+(using the saved goldfish), and optionally `_run_llm` + `validate_analysis`.
+The manifest is saved as `deck_deep_dives/<Deck>.json` and rendered by
+`mtg.deep_dive_html.render_html()` to a self-contained HTML file with inline
+CSS/SVG and cached commander/key-card images.
+
+The deterministic pass is synchronous. The AI pass is a `review_cache` job with
+progress and cancellation-compatible polling. Reports carry deck/brief
+fingerprints, goldfish signature, roles/profile versions, and LLM model so
+`saved_report_summary()` can mark them stale when inputs change. The blueprint
+exposes `/api/deck/deep-dive/generate|progress|result|status|export`.
 
 ### 6.5 Card Templates — `mtg/blueprints/templates_bp.py` (60 loc)
 

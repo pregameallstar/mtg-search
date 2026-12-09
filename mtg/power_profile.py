@@ -28,6 +28,11 @@ from mtg.deck_brief import (
 )
 
 PROFILE_VERSION = 1
+BASELINE_SOURCE = "provisional_anchor_table"
+BASELINE_NOTE = (
+    "The dashed shape is a provisional bracket reference anchor, not a "
+    "measured median from real decks."
+)
 
 AXIS_ORDER = (
     "speed",
@@ -41,45 +46,51 @@ AXIS_ORDER = (
 AXIS_DEFS = {
     "speed": {
         "label": "Speed",
-        "description": "How quickly the declared plan becomes castable without interaction.",
+        "description": "How quickly the deck can get its commander or declared plan onto the battlefield. Based on the goldfish; it ignores opponents, interaction, and other spending.",
+        "feeds": "Goldfish commander castability and plan-online turn.",
         "kind": "quality",
         "inputs": ["win_plans", "commander_role", "plan_cards"],
     },
     "consistency": {
         "label": "Consistency",
-        "description": "Mana and color reliability: land drops, keep rate, color screw.",
+        "description": "How reliably the mana works: land drops, keep rate, and whether the commander's colors are available. Based on deck counts and the goldfish.",
+        "feeds": "Land count, ramp, curve, keep rate, and commander color screw.",
         "kind": "quality",
         "inputs": [],
     },
     "interaction": {
         "label": "Interaction",
-        "description": "Density of cheap, flexible answers relative to the bracket target.",
+        "description": "How much cheap, flexible answer density the deck runs: targeted removal, board wipes, and counterspells. This counts cards; it does not simulate when they are drawn.",
+        "feeds": "Targeted removal, board wipes, and counterspells.",
         "kind": "quality",
         "inputs": [],
     },
     "engine": {
         "label": "Engine",
-        "description": "Repeatable card advantage and selection, not one-shot draw.",
+        "description": "How much repeatable card advantage and card selection the deck runs: draw engines and filtering, not one-shot draw.",
+        "feeds": "Card draw and card selection.",
         "kind": "quality",
         "inputs": [],
     },
     "resilience": {
         "label": "Resilience",
-        "description": "How well the deck functions if the commander is answered.",
+        "description": "How well the deck functions if the commander is answered. Considers the declared commander role, alternate win conditions, protection, and recursion.",
+        "feeds": "Commander role, alternate win conditions, protection, and recursion.",
         "kind": "quality",
         "inputs": ["commander_role"],
     },
     "warp": {
         "label": "Warp",
-        "description": "Fast mana, stax, extra turns, land denial, and Game Changers. A caution axis, not a quality axis.",
+        "description": "How much the deck bends the table. Counts specific cards and effects: Game Changers, fast mana, stax, extra turns, mass land denial, and tutors. Higher means more warping; it is a caution, not a quality.",
+        "feeds": "Game Changers, fast mana, stax, extra turns, mass land denial, and tutors.",
         "kind": "caution",
         "inputs": [],
     },
 }
 
-# Provisional cohort medians per bracket. These are planning targets, not
-# measured win-rate data. Keep them here so they can be revised independently
-# of the analysis pipeline.
+# Provisional bracket reference anchors. These are design targets, not
+# empirical medians from a deck corpus. They keep the radar directional until a
+# measured reference set exists.
 BASELINES: dict[str, dict[int, float]] = {
     "speed": {1: 0.10, 2: 0.22, 3: 0.45, 4: 0.70, 5: 0.88},
     "consistency": {1: 0.42, 2: 0.55, 3: 0.66, 4: 0.78, 5: 0.88},
@@ -154,12 +165,14 @@ def _axis(
         "key": key,
         "label": definition["label"],
         "description": definition["description"],
+        "feeds": definition.get("feeds", ""),
         "kind": definition["kind"],
         "value": round(value, 3) if value is not None else None,
         "source": source,
         "status": status,
         "confidence": confidence if value is not None else "none",
-        "bracketMedian": median,
+        "bracketReference": median,
+        "bracketMedian": median,  # deprecated alias for older clients/reports
         "delta": delta,
         "requiredInputs": list(definition["inputs"]),
         "note": note,
@@ -551,7 +564,7 @@ def build_power_profile(
 
     caveats = [
         "Metrics measure potential and consistency, not power under interaction.",
-        "Axis baselines are provisional bracket-level medians; archetype and color cohorts are not yet measured.",
+        "Axis references are provisional bracket-level anchors, not measured medians; archetype and color cohorts are not yet measured.",
     ]
     if not intent["complete"]:
         caveats.insert(0, (
@@ -591,6 +604,7 @@ def build_power_profile(
             "commanderCastableBy4": _num(_dig(sim, "commander.pCastableBy4")),
             "planMedianTurn": plan_median,
             "planOnlineBy6": _num(_dig(sim, "plan.pOnlineBy6")),
+            "mana": sim.get("mana") if isinstance(sim.get("mana"), list) else None,
         }
 
     return {
@@ -602,6 +616,8 @@ def build_power_profile(
         "readiness": readiness,
         "sim": sim_summary,
         "commentary": _commentary(audit, data, sim, axes),
+        "baselineSource": BASELINE_SOURCE,
+        "baselineNote": BASELINE_NOTE,
         "caveats": caveats,
         "caps": brief_caps(data),
     }

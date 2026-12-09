@@ -1,0 +1,301 @@
+{% extends "base.html" %}
+{% block title %}Deck Deep Dive — MTG Search{% endblock %}
+{% block content %}
+<div class="deep-dive-page">
+    <div class="deep-dive-header">
+        <h1>Deck Deep Dive</h1>
+        <p>
+            Build one presentation report from the deck audit, Power Profile,
+            saved goldfish, Deck Doctor candidates, and saved commander
+            evaluation. The deterministic report is instant; the AI commentary
+            is optional and runs as a progress-tracked job.
+        </p>
+    </div>
+
+    <div class="deep-dive-controls">
+        <label for="deep-dive-deck">Deck</label>
+        <select id="deep-dive-deck">
+            <option value="">Select a saved deck…</option>
+            {% for deck in decks %}
+            <option value="{{ deck.name }}" {% if deck.name == deck_name %}selected{% endif %}>
+                {{ deck.name }}{% if deck.commander %} · {{ deck.commander }}{% endif %} ({{ deck.count }})
+            </option>
+            {% endfor %}
+        </select>
+        <button type="button" id="deep-dive-generate" class="btn-deck-action">Generate report</button>
+        <button type="button" id="deep-dive-generate-ai" class="btn-deck-action btn-secondary">Generate with AI commentary</button>
+    </div>
+
+    <div id="deep-dive-status" class="deep-dive-status"></div>
+    <div id="deep-dive-readiness" class="deep-dive-readiness"></div>
+
+    <div id="deep-dive-progress" class="deep-dive-progress" hidden>
+        <div class="deep-dive-progress-track"><div id="deep-dive-progress-fill"></div></div>
+        <span id="deep-dive-progress-label">Starting…</span>
+    </div>
+
+    <div id="deep-dive-report" class="deep-dive-report" hidden>
+        <h2>Latest report</h2>
+        <div id="deep-dive-report-meta" class="deep-dive-report-meta"></div>
+        <div class="deep-dive-actions">
+            <a id="deep-dive-open" class="btn-deck-action" href="#" target="_blank" rel="noopener">Open report</a>
+            <a id="deep-dive-download" class="btn-deck-action btn-secondary" href="#">Download HTML</a>
+            <a id="deep-dive-manifest" class="btn-deck-action btn-secondary" href="#">Download manifest</a>
+        </div>
+    </div>
+
+    <div class="deep-dive-note">
+        <strong>Tip:</strong> run the goldfish in the deck builder's Power tab before
+        generating a report. The deep dive uses the saved goldfish result; if it is
+        missing, the Speed and simulated Consistency axes stay blank.
+    </div>
+</div>
+
+<script>
+(function () {
+    'use strict';
+    var deckSelect = document.getElementById('deep-dive-deck');
+    var generateBtn = document.getElementById('deep-dive-generate');
+    var generateAiBtn = document.getElementById('deep-dive-generate-ai');
+    var statusEl = document.getElementById('deep-dive-status');
+    var readinessEl = document.getElementById('deep-dive-readiness');
+    var progressEl = document.getElementById('deep-dive-progress');
+    var progressFill = document.getElementById('deep-dive-progress-fill');
+    var progressLabel = document.getElementById('deep-dive-progress-label');
+    var reportEl = document.getElementById('deep-dive-report');
+    var metaEl = document.getElementById('deep-dive-report-meta');
+    var openLink = document.getElementById('deep-dive-open');
+    var downloadLink = document.getElementById('deep-dive-download');
+    var manifestLink = document.getElementById('deep-dive-manifest');
+    var pollTimer = null;
+
+    function deckName() {
+        return deckSelect ? String(deckSelect.value || '').trim() : '';
+    }
+
+    function setStatus(message, kind) {
+        if (!statusEl) return;
+        statusEl.textContent = message || '';
+        statusEl.className = 'deep-dive-status' + (kind ? ' ' + kind : '');
+    }
+
+    function setBusy(busy) {
+        if (generateBtn) generateBtn.disabled = !!busy;
+        if (generateAiBtn) generateAiBtn.disabled = !!busy;
+    }
+
+    function encode(value) {
+        return encodeURIComponent(String(value || ''));
+    }
+
+    function escapeHtml(value) {
+        return String(value == null ? '' : value)
+            .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    function readinessLabel(status) {
+        return {
+            done: 'Completed', needed: 'Needed', recommended: 'Recommended', stale: 'Stale',
+            auto: 'Automatic', optional: 'Optional', ready: 'Available'
+        }[status] || status;
+    }
+
+    function renderReadiness(readiness) {
+        if (!readinessEl) return;
+        if (!readiness || !readiness.items) {
+            readinessEl.innerHTML = '';
+            return;
+        }
+        var name = deckName();
+        var html = '<h3>Before you generate</h3><ul class="deep-dive-checklist">';
+        readiness.items.forEach(function (item) {
+            var action = '';
+            if (item.key === 'brief' || item.key === 'goldfish') {
+                action = ' <a href="/deck-builder?deck=' + encode(name) + '">Open deck</a>';
+            } else if (item.key === 'ai') {
+                action = ' <a href="/config">Configuration</a>';
+            }
+            html += '<li class="deep-dive-check ' + escapeHtml(item.status) + '">' +
+                '<span class="deep-dive-check-status">' + escapeHtml(readinessLabel(item.status)) + '</span>' +
+                '<strong>' + escapeHtml(item.label) + '</strong>' +
+                '<span class="deep-dive-check-detail">' + escapeHtml(item.detail) + action + '</span>' +
+            '</li>';
+        });
+        html += '</ul>';
+        if (readiness.recommended && readiness.recommended.length) {
+            html += '<p class="deep-dive-readiness-note">Recommended before running: ' +
+                escapeHtml(readiness.recommended.join(', ')) +
+                '. The report still generates, but those sections will be partial.</p>';
+        } else {
+            html += '<p class="deep-dive-readiness-note ok">All recommended inputs are ready.</p>';
+        }
+        readinessEl.innerHTML = html;
+    }
+
+    function setProgress(step, total, label) {
+        if (!progressEl) return;
+        var pct = total ? Math.max(0, Math.min(100, Math.round(step / total * 100))) : 0;
+        progressFill.style.width = pct + '%';
+        progressLabel.textContent = label || 'Working…';
+    }
+
+    function showReport(summary) {
+        if (!summary || !summary.available) {
+            reportEl.hidden = true;
+            return;
+        }
+        reportEl.hidden = false;
+        var bits = [];
+        if (summary.generatedAt) bits.push('Generated ' + summary.generatedAt);
+        if (summary.usedLlm) bits.push('AI commentary included');
+        if (summary.stale) bits.push('Stale: ' + (summary.staleReason || 'inputs changed'));
+        metaEl.textContent = bits.join(' · ');
+        openLink.href = '/api/deck/deep-dive/export?deck=' + encode(deckName()) + '&format=html&inline=1';
+        downloadLink.href = '/api/deck/deep-dive/export?deck=' + encode(deckName()) + '&format=html';
+        manifestLink.href = '/api/deck/deep-dive/export?deck=' + encode(deckName()) + '&format=json';
+    }
+
+    function loadStatus() {
+        var name = deckName();
+        if (!name) {
+            reportEl.hidden = true;
+            renderReadiness(null);
+            setStatus('Select a saved deck.', '');
+            return;
+        }
+        setStatus('Checking for an existing report…');
+        fetch('/api/deck/deep-dive/status?deck=' + encode(name))
+            .then(function (r) { return r.json(); })
+            .then(function (data) {
+                if (data.error) {
+                    setStatus(data.error, 'error');
+                    reportEl.hidden = true;
+                    renderReadiness(null);
+                    return;
+                }
+                renderReadiness(data.readiness);
+                if (!data.available) {
+                    reportEl.hidden = true;
+                    setStatus('No deep dive report yet. Generate one below.', '');
+                    return;
+                }
+                setStatus('', '');
+                showReport(data);
+            })
+            .catch(function () {
+                setStatus('Could not load report status.', 'error');
+            });
+    }
+
+    function finishPolling(jobId) {
+        fetch('/api/deck/deep-dive/result?jobId=' + encode(jobId))
+            .then(function (r) { return r.json(); })
+            .then(function (data) {
+                progressEl.hidden = true;
+                setBusy(false);
+                if (data.status === 'error') {
+                    setStatus(data.error || 'Deep dive failed.', 'error');
+                    return;
+                }
+                var summary = data.report || null;
+                if (summary) {
+                    showReport({ available: true, generatedAt: summary.generatedAt,
+                                 usedLlm: summary.usedLlm, stale: false });
+                }
+                setStatus('Report ready.', 'ok');
+                loadStatus();
+            })
+            .catch(function () {
+                progressEl.hidden = true;
+                setBusy(false);
+                setStatus('Could not load the finished report.', 'error');
+            });
+    }
+
+    function poll(jobId) {
+        if (pollTimer) clearTimeout(pollTimer);
+        fetch('/api/deck/deep-dive/progress?jobId=' + encode(jobId))
+            .then(function (r) { return r.json(); })
+            .then(function (data) {
+                if (data.error) {
+                    progressEl.hidden = true;
+                    setBusy(false);
+                    setStatus(data.error, 'error');
+                    return;
+                }
+                setProgress(data.step || 0, data.total || 6, data.label);
+                if (data.status === 'done') {
+                    finishPolling(jobId);
+                    return;
+                }
+                if (data.status === 'error') {
+                    progressEl.hidden = true;
+                    setBusy(false);
+                    setStatus(data.error || 'Deep dive failed.', 'error');
+                    return;
+                }
+                pollTimer = setTimeout(function () { poll(jobId); }, 700);
+            })
+            .catch(function () {
+                progressEl.hidden = true;
+                setBusy(false);
+                setStatus('Lost the deep dive progress connection.', 'error');
+            });
+    }
+
+    function generate(useLlm) {
+        var name = deckName();
+        if (!name) {
+            setStatus('Select a saved deck first.', 'error');
+            return;
+        }
+        setBusy(true);
+        setStatus(useLlm ? 'Starting AI deep dive…' : 'Generating report…');
+        fetch('/api/deck/deep-dive/generate', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name: name, use_llm: useLlm })
+        })
+        .then(function (r) { return r.json().then(function (data) { return { status: r.status, data: data }; }); })
+        .then(function (res) {
+            if (res.status >= 400 || res.data.error) {
+                setBusy(false);
+                setStatus(res.data.error || 'Deep dive failed.', 'error');
+                return;
+            }
+            if (res.data.jobId) {
+                progressEl.hidden = false;
+                setProgress(0, 6, 'Starting…');
+                poll(res.data.jobId);
+                return;
+            }
+            setBusy(false);
+            setStatus('Report generated.', 'ok');
+            if (res.data.report) {
+                showReport({ available: true, generatedAt: res.data.report.generatedAt,
+                             usedLlm: res.data.report.usedLlm, stale: false });
+            }
+            loadStatus();
+        })
+        .catch(function () {
+            setBusy(false);
+            setStatus('Deep dive request failed.', 'error');
+        });
+    }
+
+    if (deckSelect) {
+        deckSelect.addEventListener('change', loadStatus);
+    }
+    if (generateBtn) {
+        generateBtn.addEventListener('click', function () { generate(false); });
+    }
+    if (generateAiBtn) {
+        generateAiBtn.addEventListener('click', function () { generate(true); });
+    }
+    if (deckSelect && deckSelect.value) {
+        loadStatus();
+    }
+})();
+</script>
+{% endblock %}

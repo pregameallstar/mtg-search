@@ -48,6 +48,7 @@ from mtg.eval_helpers import (
 from mtg.websearch import web_search
 from mtg.prompt_store import get_prompt
 from mtg.prompts import COMMANDER_SYSTEM_PROMPT, DEEPDIVE_SYSTEM_PROMPT, VERIFY_SYSTEM_PROMPT
+from mtg.deck_review import _llm_error_hint
 
 try:
     from mtg.llm import generate as llm_generate
@@ -487,8 +488,9 @@ def commander_eval_analyze(set_code, number):
     except Exception as e:
         traceback.print_exc()
         session["eval_key"] = str(uuid.uuid4())
-        cache_put(session["eval_key"], {"_card": f"{set_code}/{number}", "error": str(e)})
-        return {"error": str(e)}, 500
+        message = _llm_error_hint(str(e))
+        cache_put(session["eval_key"], {"_card": f"{set_code}/{number}", "error": message})
+        return {"error": message}, 500
 
 
 @eval_bp.route("/deepdive", methods=["POST"])
@@ -786,7 +788,7 @@ def commander_eval_deepdive(set_code, number):
         return jsonify({"success": True, "data": data})
     except Exception as e:
         traceback.print_exc()
-        return jsonify({"error": str(e)}), 500
+        return jsonify({"error": _llm_error_hint(str(e))}), 500
 
 
 @eval_bp.route("/similar", methods=["POST"])

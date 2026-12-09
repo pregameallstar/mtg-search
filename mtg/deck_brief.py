@@ -96,7 +96,7 @@ INTENT_FIELDS = (
         "label": "Archetype",
         "required": True,
         "prompt": "What archetype is the deck (e.g. aristocrats, control, combo)?",
-        "why": "Labels the deck for cohort comparison. Current axis baselines are provisional bracket medians, not archetype measurements.",
+        "why": "Labels the deck for cohort comparison. Current axis references are provisional bracket anchors, not archetype measurements.",
     },
     {
         "key": "plan_cards",

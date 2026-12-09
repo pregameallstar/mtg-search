@@ -18,6 +18,7 @@
             <button class="tool-tab-btn" data-tool="templates">Templates</button>
             <button class="tool-tab-btn" data-tool="hand-sim">Hand Sim</button>
             <button class="tool-tab-btn" data-tool="power">Power</button>
+            <button class="tool-tab-btn" data-tool="deep-dive">Deep Dive</button>
             <button class="tool-tab-btn" data-tool="outline">Outline</button>
             <button class="tool-tab-btn" data-tool="review">Deck Doctor</button>
             <button class="tool-tab-btn" data-tool="history">History</button>
@@ -416,6 +417,20 @@
                 <div id="power-axes"></div>
                 <div id="power-commentary" class="power-commentary"></div>
                 <ul id="power-caveats" class="power-caveats"></ul>
+            </div>
+
+            {# ── Deck Deep Dive Tool ── #}
+            <div class="tool-content" data-tool="deep-dive" hidden>
+                <p style="font-size:0.85rem; color:var(--text-dim); margin-bottom:0.75rem;">
+                    Build one presentation report from the deterministic audit, Power
+                    Profile, saved goldfish, Deck Doctor candidates, and saved commander
+                    evaluation. The analysis tools run automatically; the page shows a
+                    checklist for any recommended inputs that are still missing.
+                </p>
+                <a id="deck-deep-dive-link" class="btn-deck-action" href="/deck-deep-dive">🔎 Open Deep Dive</a>
+                <p id="deck-deep-dive-hint" style="font-size:0.72rem;color:var(--text-dim);margin-top:0.6rem;">
+                    Save the deck first so the deep dive can find it by name.
+                </p>
             </div>
 
             {# ── Deck Outline Tool ── #}

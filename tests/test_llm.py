@@ -220,3 +220,62 @@ def test_fetch_models_marks_studio_catalog_models_not_loaded(monkeypatch):
     assert models == [
         {"id": "downloaded-model", "name": "downloaded-model", "loaded": False},
     ]
+
+
+def test_normalize_openai_base_url_appends_v1_for_a_root():
+    assert llm._normalize_openai_base_url("http://studio:8888") == "http://studio:8888/v1"
+    assert llm._normalize_openai_base_url("https://api.openai.com") == "https://api.openai.com/v1"
+
+
+def test_normalize_openai_base_url_keeps_v1_and_strips_a_full_endpoint():
+    assert llm._normalize_openai_base_url("http://studio:8888/v1/") == "http://studio:8888/v1"
+    assert (
+        llm._normalize_openai_base_url("http://studio:8888/v1/chat/completions")
+        == "http://studio:8888/v1"
+    )
+
+
+def test_normalize_openai_base_url_handles_studio_internal_paths():
+    assert (
+        llm._normalize_openai_base_url("http://studio:8888/api/inference")
+        == "http://studio:8888/v1"
+    )
+    assert (
+        llm._normalize_openai_base_url("http://studio:8888/api/inference/v1")
+        == "http://studio:8888/v1"
+    )
+    assert (
+        llm._normalize_openai_base_url("http://studio:8888/v1/models")
+        == "http://studio:8888/v1"
+    )
+
+
+def test_model_urls_follow_a_studio_internal_base_to_v1_and_catalog():
+    urls = llm._model_urls("http://studio:8888/api/inference")
+    assert urls[0] == "http://studio:8888/v1/models"
+    assert "http://studio:8888/api/models/local" in urls
+
+
+def test_normalize_openai_base_url_handles_model_and_chat_routes():
+    assert (
+        llm._normalize_openai_base_url("http://studio:8888/api/models/list")
+        == "http://studio:8888/v1"
+    )
+    assert (
+        llm._normalize_openai_base_url("http://studio:8888/api/chat")
+        == "http://studio:8888/v1"
+    )
+    assert (
+        llm._normalize_openai_base_url("http://studio:8888/models")
+        == "http://studio:8888/v1"
+    )
+
+
+def test_openai_base_candidates_try_origin_v1_after_a_studio_path():
+    candidates = llm._openai_base_candidates("http://studio:8888/api/v1")
+    assert candidates[0] == "http://studio:8888/api/v1"
+    assert candidates[-1] == "http://studio:8888/v1"
+
+    root = llm._openai_base_candidates("http://studio:8888")
+    assert root[0] == "http://studio:8888"
+    assert root[-1] == "http://studio:8888/v1"

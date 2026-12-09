@@ -2623,7 +2623,7 @@
     var POWER_FIELD_WHY = {
         win_plans: 'The speed axis needs to know what "online" means for this deck.',
         commander_role: 'Resilience cannot tell whether losing the commander is fatal without this.',
-        archetype: 'Labels the deck for cohort comparison; current baselines are bracket-level placeholders.',
+        archetype: 'Labels the deck for cohort comparison; current references are bracket-level placeholders.',
         plan_cards: 'List the engine/payoff cards that make the plan work, not only the final finishers.'
     };
     var POWER_REQUIRED = { win_plans: true, commander_role: true, archetype: true };
@@ -2926,10 +2926,11 @@
     }
 
     function powerRadarSvg(axes) {
-        var size = 280;
-        var cx = size / 2;
-        var cy = size / 2;
-        var radius = 96;
+        var width = 420;
+        var height = 380;
+        var cx = width / 2;
+        var cy = height / 2;
+        var radius = 110;
         var count = axes.length || 1;
         function point(index, value) {
             var angle = -Math.PI / 2 + index * (2 * Math.PI / count);
@@ -2938,7 +2939,7 @@
                 cy + Math.sin(angle) * radius * value
             ];
         }
-        function polygon(getValue, color, dashed) {
+        function polygon(getValue, color) {
             var points = [];
             axes.forEach(function (axis, index) {
                 var value = getValue(axis);
@@ -2946,8 +2947,7 @@
                 points.push(p[0].toFixed(1) + ',' + p[1].toFixed(1));
             });
             return '<polygon points="' + points.join(' ') + '" fill="' + color +
-                '" fill-opacity="0.18" stroke="' + color + '" stroke-width="1.5"' +
-                (dashed ? ' stroke-dasharray="4 3"' : '') + '/>';
+                '" fill-opacity="0.18" stroke="' + color + '" stroke-width="1.5"/>';
         }
         var rings = '';
         [0.25, 0.5, 0.75, 1].forEach(function (value) {
@@ -2976,11 +2976,10 @@
                 '<text x="' + labelPoint[0].toFixed(1) + '" y="' + (labelPoint[1] + 12).toFixed(1) +
                 '" text-anchor="' + anchor + '" fill="#8b949e" font-size="9">' + value + '</text>';
         });
-        return '<svg viewBox="0 0 ' + size + ' ' + size + '" width="' + size + '" height="' + size +
-            '" role="img" aria-label="Power profile radar">' +
+        return '<svg viewBox="0 0 ' + width + ' ' + height + '" width="' + width +
+            '" height="' + height + '" role="img" aria-label="Power profile radar">' +
             rings + spokes +
-            polygon(function (axis) { return axis.bracketMedian; }, '#8b949e', true) +
-            polygon(function (axis) { return axis.value; }, '#58a6ff', false) +
+            polygon(function (axis) { return axis.value; }, '#58a6ff') +
             labels + '</svg>';
     }
 
@@ -3040,14 +3039,13 @@
         }
         if (axesEl) {
             var html = '<table class="power-axes"><thead><tr><th>Axis</th><th>Score</th>' +
-                '<th>Source</th><th>vs bracket</th></tr></thead><tbody>';
+                '<th>Source</th></tr></thead><tbody>';
             (profile.axes || []).forEach(function (axis) {
-                var delta = axis.delta === null || axis.delta === undefined ? '—'
-                    : (axis.delta > 0 ? '+' : '') + Math.round(axis.delta * 100) + ' pts';
-                html += '<tr><td><div class="power-axis-label">' + escapeHtml(axis.label) +
+                html += '<tr><td><div class="power-axis-label" title="' +
+                    escapeAttr(axis.description || '') + '">' + escapeHtml(axis.label) +
                     '</div><div class="power-axis-note">' + escapeHtml(axis.note || axis.description || '') +
                     '</div></td><td>' + powerFormatValue(axis.value) + '</td><td>' +
-                    powerSourceBadge(axis) + '</td><td>' + escapeHtml(delta) + '</td></tr>';
+                    powerSourceBadge(axis) + '</td></tr>';
             });
             html += '</tbody></table>';
             axesEl.innerHTML = html;
@@ -4959,13 +4957,19 @@
 
     function updateReviewTab() {
         var link = $('#deck-review-link');
+        var deepLink = $('#deck-deep-dive-link');
+        var deepHint = $('#deck-deep-dive-hint');
         var hint = $('#deck-review-hint');
         if (!link) return;
         if (deck.name) {
             link.href = '/deck-review?deck=' + encodeURIComponent(deck.name);
+            if (deepLink) deepLink.href = '/deck-deep-dive?deck=' + encodeURIComponent(deck.name);
+            if (deepHint) deepHint.textContent = 'Generate a deep dive report for "' + deck.name + '".';
             if (hint) hint.textContent = 'Review "' + deck.name + '" with the deterministic audit, candidate cards, and optional LLM report.';
         } else {
             link.href = '/deck-review';
+            if (deepLink) deepLink.href = '/deck-deep-dive';
+            if (deepHint) deepHint.textContent = 'Name and save the deck to generate a deep dive report.';
             if (hint) hint.textContent = 'Name and save the deck to open a review tied to its saved list.';
         }
     }

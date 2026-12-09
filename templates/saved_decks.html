@@ -23,10 +23,16 @@
                 {% endif %}
                 <div class="saved-deck-meta">
                     <span class="saved-deck-name">{{ deck.name }}</span>
+                    {% if deck._deepDive and deck._deepDive.available %}
+                    <span class="saved-deck-deep-dive{% if deck._deepDive.stale %} stale{% endif %}">
+                        Deep Dive{% if deck._deepDive.stale %} · stale{% endif %}
+                    </span>
+                    {% endif %}
                 </div>
             </a>
             <div class="saved-deck-actions">
                 <a class="btn-deck-action" href="/deck-review?deck={{ deck.name | urlencode }}" title="Review deck">Review</a>
+                <a class="btn-deck-action" href="/deck-deep-dive?deck={{ deck.name | urlencode }}" title="Generate a deep dive report">Deep Dive</a>
                 <a class="btn-deck-action" href="/compare-decks?a={{ deck.name | urlencode }}" title="Compare decks">Compare</a>
                 <button class="btn-deck-delete" data-name="{{ deck.name | e }}" title="Delete deck">Delete</button>
             </div>

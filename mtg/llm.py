@@ -117,6 +117,67 @@ def generate(system_prompt, user_prompt, backend=None, api_key=None,
     return result
 
 
+def _normalize_openai_base_url(base_url):
+    """Accept a Studio/Ollama root, an internal API path, or a pasted endpoint.
+
+    The OpenAI SDK appends ``/chat/completions`` itself, so the base URL must
+    be the API root. Users commonly paste ``http://host:8888`` (Studio's root),
+    ``/api/inference``, ``/api/inference/v1``, or a full endpoint; several of
+    those would otherwise return 405.
+    """
+    base = str(base_url or "").strip().rstrip("/")
+    if not base:
+        return base
+    for suffix in ("/chat/completions", "/completions", "/responses", "/models"):
+        while base.endswith(suffix):
+            base = base[: -len(suffix)].rstrip("/")
+    parsed = urlparse(base)
+    path = parsed.path.rstrip("/")
+    # Unsloth Studio exposes the same OpenAI API at /v1 and /api/inference.
+    # Prefer /v1 when the user pasted an internal Studio route.
+    studio_markers = (
+        "/api/inference", "/api/models", "/api/chat",
+        "/inference", "/models",
+    )
+    if any(marker in path for marker in studio_markers):
+        return f"{parsed.scheme}://{parsed.netloc}/v1"
+    if path in ("", "/"):
+        return base + "/v1"
+    if path.endswith("/v1"):
+        return base
+    # A path containing /v1/... but not ending at /v1 (e.g. /v1/models/chat)
+    # should be reduced back to the /v1 root.
+    marker = path.find("/v1/")
+    if marker != -1:
+        return f"{parsed.scheme}://{parsed.netloc}{path[:marker + 3]}"
+    return base
+
+
+def _openai_base_candidates(base_url):
+    """Base URLs to try, ending with the server's /v1 root.
+
+    The first candidate is what the user configured, so a custom compatible
+    gateway keeps working. If that path returns 404/405, the normalized form
+    and finally ``origin/v1`` are tried. This covers Studio paths such as
+    ``/api/v1``, ``/api/models/list``, and ``/api/inference/v1`` without
+    breaking providers that use a custom base path.
+    """
+    base = str(base_url or "").strip().rstrip("/")
+    out: list[str] = []
+
+    def add(value):
+        value = str(value or "").strip().rstrip("/")
+        if value and value not in out:
+            out.append(value)
+
+    add(base)
+    add(_normalize_openai_base_url(base))
+    parsed = urlparse(base)
+    if parsed.scheme and parsed.netloc:
+        add(f"{parsed.scheme}://{parsed.netloc}/v1")
+    return out
+
+
 def _openai(api_key, base_url, model, system_prompt, user_prompt, timeout=120.0):
     try:
         from openai import OpenAI
@@ -125,17 +186,39 @@ def _openai(api_key, base_url, model, system_prompt, user_prompt, timeout=120.0)
 
     # max_retries=0: a review already retries malformed JSON once, and silently
     # retrying timeouts/auth errors multiplies the time a stuck job runs.
-    client = OpenAI(base_url=base_url, api_key=api_key, timeout=timeout, max_retries=0)
-    resp = client.chat.completions.create(
-        model=model,
-        messages=[
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_prompt},
-        ],
-        temperature=0.7,
-    )
-    text = resp.choices[0].message.content
-    return _parse_json(text)
+    candidates = _openai_base_candidates(base_url)
+    last_error = None
+    for index, candidate in enumerate(candidates):
+        client = OpenAI(
+            base_url=candidate,
+            api_key=api_key,
+            timeout=timeout,
+            max_retries=0,
+        )
+        try:
+            resp = client.chat.completions.create(
+                model=model,
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+                temperature=0.7,
+            )
+        except Exception as exc:
+            last_error = exc
+            status = getattr(exc, "status_code", None)
+            # Only a path/method miss is worth retrying at the /v1 root.
+            if status in (404, 405) and index < len(candidates) - 1:
+                continue
+            raise RuntimeError(
+                f"LLM request to {candidate}/chat/completions failed: {exc}"
+            ) from exc
+        # JSON parsing intentionally stays outside the retry: _run_llm uses a
+        # ValueError here to ask the model for stricter JSON once.
+        return _parse_json(resp.choices[0].message.content)
+    raise RuntimeError(
+        "LLM request failed for " + ", ".join(candidates) + f": {last_error}"
+    ) from last_error
 
 
 def _anthropic(api_key, model, system_prompt, user_prompt, timeout=120.0):
@@ -187,11 +270,14 @@ def _model_urls(base_url: str) -> list[str]:
     routes expose the downloaded/default catalog, so they are queried too.
     """
     base = base_url.rstrip("/")
-    root = base[:-3].rstrip("/") if base.endswith("/v1") else base
+    normalized = _normalize_openai_base_url(base)
+    root = normalized[:-3].rstrip("/") if normalized.endswith("/v1") else normalized
     if base.endswith("/v1"):
         urls = [base + "/models", base + "/api/tags"]
     else:
         urls = [base + "/v1/models", base + "/models", base + "/api/tags"]
+    if normalized and normalized != base:
+        urls.insert(0, normalized + "/models")
     urls += [
         root + "/api/models/local",
         root + "/api/models/cached-models",

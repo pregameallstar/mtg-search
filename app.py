@@ -149,6 +149,7 @@ from mtg.blueprints.eval import eval_bp
 from mtg.blueprints.eval_landing import eval_landing_bp
 from mtg.blueprints.deck_analysis import deck_analysis_bp
 from mtg.blueprints.deck_review import deck_review_bp
+from mtg.blueprints.deep_dive import deep_dive_bp
 from mtg.blueprints.deck_versions import deck_versions_bp
 from mtg.blueprints.decks import decks_bp
 from mtg.blueprints.templates_bp import templates_bp
@@ -163,6 +164,7 @@ app.register_blueprint(eval_bp)
 app.register_blueprint(eval_landing_bp)
 app.register_blueprint(deck_analysis_bp)
 app.register_blueprint(deck_review_bp)
+app.register_blueprint(deep_dive_bp)
 app.register_blueprint(deck_versions_bp)
 app.register_blueprint(decks_bp)
 app.register_blueprint(templates_bp)
