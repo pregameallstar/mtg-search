@@ -11,12 +11,20 @@ Endpoints
     ``{"decks": [{"name", "commander", "count"}, ...]}`` sorted by name.
 ``GET /api/decks/{name}``
     The saved deck JSON, unchanged; 404 when there is none.
+``GET /api/cards``
+    Card search via :mod:`mtg.card_query`; query parameters (including
+    repeated ones such as ``?rarity=mythic&rarity=uncommon``) are passed
+    through unchanged. 503 when the card database file is missing.
 """
 
 import os
+import sqlite3
+from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+
+from mtg.card_query import search_cards
 
 from mtg.storage import (
     StorageError,
@@ -109,9 +117,8 @@ def _list_decks(decks_dir):
 def create_app(decks_dir, db_path=None):
     """Build the FastAPI app rooted at ``decks_dir``.
 
-    ``db_path`` is the card database; the deck list/open endpoints are pure file
-    reads and do not query it, but it is kept on ``app.state`` so later endpoints
-    (card lookup, pricing) can reuse the same wiring.
+    ``db_path`` is the card database used by ``GET /api/cards``; the deck
+    list/open endpoints are pure file reads and never touch it.
     """
     app = FastAPI(title="MTG Deck API")
     app.state.decks_dir = decks_dir
@@ -137,5 +144,29 @@ def create_app(decks_dir, db_path=None):
             # Missing file, or one that exists but can't be parsed as a deck.
             return JSONResponse({"error": "Deck not found."}, status_code=404)
         return deck
+
+    @app.get("/api/cards")
+    def list_cards(request: Request):
+        db_path = app.state.db_path
+        if not db_path or not os.path.exists(db_path):
+            # Never create the database: a missing card store is a 503, not an
+            # empty (or newly written) file.
+            return JSONResponse(
+                {"error": "Card database is not available."}, status_code=503
+            )
+        # One read-only connection per request. The file: URI with mode=ro
+        # refuses to create or write the database; as_uri() percent-encodes the
+        # path so odd filenames can't corrupt the URI.
+        conn = sqlite3.connect(
+            f"{Path(db_path).resolve().as_uri()}?mode=ro", uri=True
+        )
+        conn.row_factory = sqlite3.Row
+        try:
+            # request.query_params is a MultiDict-like mapping, so repeated
+            # parameters (e.g. ?rarity=mythic&rarity=uncommon) reach
+            # build_search_query's getlist() intact.
+            return search_cards(conn, request.query_params)
+        finally:
+            conn.close()
 
     return app
