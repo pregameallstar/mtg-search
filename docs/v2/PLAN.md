@@ -55,7 +55,7 @@ A lighter option for the interface is server-rendered pages with HTMX. It suits 
 3. Real APIs between tools; no reading one page's HTML from another.
 4. Long AI jobs saved to disk, so a restart does not lose them.
 5. Settings and API keys kept on the server, not in the browser cookie.
-6. Sign-in for every network-facing service, web and MCP. **Other devices on the home network must be able to use it** (owner requirement).
+6. **Other devices on the home network can use it, without a password** (owner decision: nothing sensitive is stored). Saved API keys are never sent back to the browser. Not for exposure to the internet.
 7. The deck builder split into small, testable parts.
 
 **After it matches 1.0 (choose any)**
@@ -88,6 +88,6 @@ The cloud model writes a short specification and checks; the local model impleme
 ## Decisions (owner, 2026-12-29)
 1. Interface: React with TypeScript.
 2. Every current tool stays except Compare Decks.
-3. Reachable from other devices on the home network, with sign-in.
+3. Reachable from other devices on the home network, with no password.
 4. A `v2` branch in this repository.
 5. First local-model task accepted.
