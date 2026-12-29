@@ -30,7 +30,7 @@ import re
 from typing import Any, Iterable, Mapping
 
 BRIEF_VERSION = 1
-BRIEF_CONSTRAINTS_VERSION = 1
+BRIEF_CONSTRAINTS_VERSION = 2
 
 WIN_PLANS = {
     "combat": "Combat damage",
@@ -110,6 +110,7 @@ INTENT_FIELDS = (
 _CONSTRAINT_ROLE_ORDER = (
     "Lands",
     "Ramp",
+    "Fast Mana",
     "Card Draw",
     "Card Selection",
     "Targeted Removal",
@@ -145,6 +146,8 @@ _BRIEF_ROLE_WORDS = {
     "spot removal": "Targeted Removal",
     "removal": "Targeted Removal",
     "tutor": "Tutor",
+    "permanent fast mana": "Fast Mana",
+    "fast mana": "Fast Mana",
     "mana rock": "Ramp",
     "ramp": "Ramp",
     # Plural only: "no land denial" must not be read as "no lands".

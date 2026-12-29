@@ -7,6 +7,7 @@ import math
 from urllib.parse import quote, quote_plus
 from typing import Any, Mapping
 
+from mtg.bracket_rules import bracket_name
 from mtg.deck_brief import COMMANDER_ROLES, WIN_PLANS
 
 _CSS = """
@@ -501,7 +502,8 @@ def render_html(manifest: Mapping[str, Any]) -> str:
         f"<p class='commander'>{_esc(commander.get('name') or 'No commander')}</p>",
         "<div class='badges'>",
         f"<span class='badge'>Health {_esc(health.get('score', '—'))}/100</span>",
-        f"<span class='badge'>Bracket {_esc(bracket.get('estimate', '—'))}</span>",
+        f"<span class='badge'>Bracket {_esc(bracket.get('estimate', '—'))}"
+        f"{(' — ' + _esc(bracket.get('name') or bracket_name(bracket.get('estimate')))) if bracket.get('estimate') is not None else ''}</span>",
         f"<span class='badge'>Salt {_esc(salt.get('score', '—'))}</span>",
         f"<span class='badge'>{_esc(counts.get('total', '—'))} cards</span>",
         "</div>",
@@ -522,7 +524,8 @@ def render_html(manifest: Mapping[str, Any]) -> str:
     parts.append("<section id='summary'><h2>Executive summary</h2>")
     parts.append("<div class='grid four'>")
     parts.append(f"<div class='stat'><span>Health</span><strong>{_esc(health.get('score', '—'))}</strong></div>")
-    parts.append(f"<div class='stat'><span>Bracket</span><strong>{_esc(bracket.get('estimate', '—'))}</strong></div>")
+    parts.append(f"<div class='stat'><span>Bracket</span><strong>{_esc(bracket.get('estimate', '—'))}"
+                 f"{(' — ' + _esc(bracket.get('name') or bracket_name(bracket.get('estimate')))) if bracket.get('estimate') is not None else ''}</strong></div>")
     parts.append(f"<div class='stat'><span>Average MV</span><strong>{_esc(curve.get('averageMv', '—'))}</strong></div>")
     parts.append(f"<div class='stat'><span>Lands / ramp</span><strong>{_esc(curve.get('landCount', '—'))} / {_esc(curve.get('rampCount', '—'))}</strong></div>")
     parts.append("</div>")
@@ -687,6 +690,16 @@ def render_html(manifest: Mapping[str, Any]) -> str:
         "measure of power.</div>"
     )
     parts.append(_signal_rows(bracket))
+    gc_categories = bracket.get("gameChangerCategories")
+    if isinstance(gc_categories, Mapping) and gc_categories:
+        parts.append("<h3>Game Changer categories</h3><ul>")
+        for category, names in gc_categories.items():
+            if isinstance(names, list) and names:
+                parts.append(
+                    f"<li><strong>{_esc(category)}:</strong> "
+                    f"{_esc(', '.join(str(name) for name in names))}</li>"
+                )
+        parts.append("</ul>")
     if salt.get("top"):
         parts.append("<h3>Saltiest cards</h3><ul>")
         for item in salt["top"][:8]:

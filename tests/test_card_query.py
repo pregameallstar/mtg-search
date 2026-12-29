@@ -358,7 +358,19 @@ def test_sql_injection_attempt_is_parameterized(search_db):
 # --------------------------------------------------------------------------- #
 
 def test_game_changer_filter(search_db):
-    assert _names(search_db, game_changer="1") == ["Test 100% Card"]
+    # Rhystic Study and Test 100% Card are both Game Changers in the current
+    # curated snapshot (Rhystic's fixture DB flag is intentionally stale).
+    assert set(_names(search_db, game_changer="1")) == {
+        "Test 100% Card", "Rhystic Study",
+    }
+
+
+def test_game_changer_category_filter(search_db):
+    assert _names(search_db, game_changer_category="Resource Advantage") == [
+        "Rhystic Study"
+    ]
+    assert _names(search_db, game_changer_category="permanent fast mana") == []
+    assert _names(search_db, game_changer_category="Bogus") == []
 
 
 def test_edhrec_rank_filters(search_db):

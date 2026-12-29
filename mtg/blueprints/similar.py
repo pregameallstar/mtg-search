@@ -18,6 +18,7 @@ from mtg.shared import (
     _load_card,
     _latest_printing,
 )
+from mtg.card_policy import override_commander_legality
 from mtg.similarity import get_idf, extract_terms, split_csv, score_similarity
 import mtg.embed as embed
 
@@ -349,13 +350,19 @@ def similar_cards(set_code, number):
     legalities = {}
     if fmt and scored:
         uuids = [dict(c)["uuid"] for _, c in scored]
+        names_by_uuid = {dict(c)["uuid"]: dict(c)["name"] for _, c in scored}
         if uuids:
             placeholders = ",".join("?" * len(uuids))
             for row in db.execute(
                 f"SELECT uuid, {fmt} as status FROM cardLegalities WHERE uuid IN ({placeholders})",
                 uuids
             ):
-                legalities[row["uuid"]] = row["status"] or ""
+                status = row["status"] or ""
+                if fmt.lower() == "commander":
+                    status = override_commander_legality(
+                        names_by_uuid.get(row["uuid"]), status
+                    )
+                legalities[row["uuid"]] = status
 
     # --- Split top N from remaining ---
     best_score = scored[0][0] if scored else 0

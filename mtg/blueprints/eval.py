@@ -20,6 +20,11 @@ from flask import (
     url_for,
 )
 
+from mtg.bracket_rules import (
+    game_changer_categories,
+    game_changer_category,
+    is_game_changer as is_game_changer_card,
+)
 from mtg.shared import (
     DATABASE,
     REPORTS_PATH,
@@ -175,7 +180,9 @@ def commander_eval(set_code, number):
     except json.JSONDecodeError:
         ls = {}
     is_commander = bool(ls.get("commander", False))
-    is_game_changer = bool(card.get("isGameChanger"))
+    is_game_changer = is_game_changer_card(card)
+    game_changer_cats = list(game_changer_categories(card))
+    game_changer_cat = game_changer_category(card)
 
     # Pick up analysis from server-side cache if previously completed via AJAX.
     # ponytail: validate cached analysis belongs to this card — session bleeds across navigations.
@@ -243,6 +250,8 @@ def commander_eval(set_code, number):
         other_faces=other_faces,
         is_commander=is_commander,
         isGameChanger=is_game_changer,
+        gameChangerCategory=game_changer_cat,
+        gameChangerCategories=game_changer_cats,
         analysis=analysis,
         error=error,
         by_name=by_name,

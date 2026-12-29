@@ -12,6 +12,7 @@ from typing import Any, Mapping
 
 from mtg.bracket import estimate_bracket
 from mtg.bracket_rules import BRACKET_RULES
+from mtg.card_policy import policy_fingerprint
 from mtg.deck_brief import (
     brief_fingerprint,
     declared_win_plan_credit,
@@ -246,6 +247,7 @@ def deck_fingerprint(deck: Mapping[str, Any], options: Mapping[str, Any] | None 
             "health": HEALTH_VERSION,
             "healthWeights": HEALTH_WEIGHTS,
             "bracketRules": BRACKET_RULES,
+            "cardPolicy": policy_fingerprint(),
         },
         "options": dict(options or {}),
     }

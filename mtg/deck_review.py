@@ -31,6 +31,15 @@ from mtg.deck_brief import (
     merge_caps,
     normalize_brief,
 )
+from mtg.bracket_rules import (
+    BRACKET_RULES,
+    extra_turns_from_card,
+    game_changer_categories,
+    game_changer_category,
+    is_game_changer,
+    permanent_fast_mana_names,
+)
+from mtg.card_policy import override_commander_legality
 from mtg.deck_enrich import enrich_deck
 from mtg.deck_stats import analyze_deck, deck_fingerprint
 from mtg.prompts import DECK_REVIEW_SYSTEM_PROMPT, DECK_REVIEW_VERIFY_SYSTEM_PROMPT
@@ -233,6 +242,9 @@ def _candidate_row(db, uuid: str) -> dict | None:
     if not row:
         return None
     data = dict(row)
+    data["commanderLegality"] = override_commander_legality(
+        data.get("name"), data.get("commanderLegality")
+    )
     face_ids = [
         face.strip() for face in str(data.get("otherFaceIds") or "").split(",")
         if face.strip()
@@ -253,6 +265,70 @@ def _find(db, text: str, top_k: int) -> list[dict]:
         return embed.find(db_path(DATABASE), text, top_k=top_k) or []
     except Exception:
         return []
+
+
+def _audit_signal_counts(audit: Mapping[str, Any]) -> dict[str, int]:
+    bracket = audit.get("bracket") if isinstance(audit.get("bracket"), Mapping) else {}
+    signals = bracket.get("signals") if isinstance(bracket.get("signals"), list) else []
+    counts: dict[str, int] = {}
+    for signal in signals:
+        if not isinstance(signal, Mapping):
+            continue
+        key = str(signal.get("key") or "")
+        if not key:
+            continue
+        try:
+            counts[key] = int(signal.get("count") or 0)
+        except (TypeError, ValueError):
+            counts[key] = 0
+    return counts
+
+
+def _candidate_violates_target(
+    row: Mapping[str, Any],
+    roles: set[str],
+    target_bracket: int | None,
+    audit: Mapping[str, Any],
+) -> bool:
+    """True when adding this card would breach a target bracket limit."""
+    if target_bracket is None:
+        return False
+    try:
+        target = max(1, min(5, int(target_bracket)))
+    except (TypeError, ValueError):
+        return False
+    limits = BRACKET_RULES.get(target, {})
+    if not limits:
+        return False
+    counts = _audit_signal_counts(audit)
+    name = str(row.get("name") or "")
+    gc = is_game_changer(row)
+    category = game_changer_category(row)
+    permanent_fast_mana = (
+        category == "Permanent Fast Mana"
+        or name in permanent_fast_mana_names()
+    )
+
+    max_gc = limits.get("max_game_changers")
+    if gc and max_gc is not None and counts.get("game_changers", 0) + 1 > max_gc:
+        return True
+    max_pfm = limits.get(
+        "max_permanent_fast_mana", limits.get("max_fast_mana")
+    )
+    if (permanent_fast_mana and max_pfm is not None
+            and counts.get("permanent_fast_mana", 0) + 1 > max_pfm):
+        return True
+    max_mld = limits.get("max_mass_land_denial")
+    if ("Mass Land Denial" in roles and max_mld is not None
+            and counts.get("mass_land_denial", 0) + 1 > max_mld):
+        return True
+    if "Extra Turns" in roles:
+        max_extra = limits.get("max_extra_turns")
+        added_turns = max(1, extra_turns_from_card(row))
+        if (max_extra is not None
+                and counts.get("extra_turns", 0) + added_turns > max_extra):
+            return True
+    return False
 
 
 def candidate_adds(
@@ -365,9 +441,8 @@ def candidate_adds(
         mv = _number(row.get("manaValue"))
         if mv is not None and mv > max_mv and "Win Condition" not in roles:
             continue
-        if target_bracket is not None and target_bracket <= 2:
-            if row.get("isGameChanger") or "Mass Land Denial" in roles:
-                continue
+        if _candidate_violates_target(row, roles, target_bracket, audit):
+            continue
         rank = _number(row.get("edhrecRank"))
         popularity = 0.5 if rank is None else max(0.0, 1.0 - min(rank, 100000) / 100000)
         score = 0.65 * float(result.get("score") or 0) + 0.20 + 0.15 * popularity
@@ -381,6 +456,9 @@ def candidate_adds(
             "type": row.get("type") or "",
             "colorIdentity": row.get("colorIdentity") or "",
             "roles": info["roles"],
+            "isGameChanger": is_game_changer(row),
+            "gameChangerCategory": game_changer_category(row),
+            "gameChangerCategories": list(game_changer_categories(row)),
             "reasonHint": f"fills the {role} gap",
             "score": round(score, 4),
             "edhrecRank": row.get("edhrecRank"),
@@ -962,6 +1040,12 @@ def review_to_markdown(report: Mapping[str, Any]) -> str:
     lines = [f"# Deck Doctor — {_report_deck_name(report) or 'Untitled deck'}", ""]
     meta = [f"**Health:** {health.get('score', '—')}/100"]
     bracket_text = f"**Bracket:** {bracket.get('estimate', '—')}"
+    bracket_name = bracket.get("name") or bracket.get("bracket_name")
+    if not bracket_name and bracket.get("estimate") in (1, 2, 3, 4, 5):
+        from mtg.bracket_rules import bracket_name as _bracket_name
+        bracket_name = _bracket_name(bracket.get("estimate"))
+    if bracket_name:
+        bracket_text += f" — {bracket_name}"
     bracket_range = bracket.get("range")
     if isinstance(bracket_range, list) and len(bracket_range) == 2:
         bracket_text += f" (range {bracket_range[0]}–{bracket_range[1]})"
@@ -1123,6 +1207,14 @@ def review_to_markdown(report: Mapping[str, Any]) -> str:
         signal_lines.append(text)
     if signal_lines:
         lines += ["### Bracket signals", ""] + signal_lines + [""]
+
+    gc_categories = bracket.get("gameChangerCategories")
+    if isinstance(gc_categories, Mapping) and gc_categories:
+        lines += ["### Game Changer categories", ""]
+        for category, names in gc_categories.items():
+            if isinstance(names, list) and names:
+                lines.append(f"- **{category}:** {', '.join(str(name) for name in names)}")
+        lines.append("")
 
     for key, title in (
         ("strengths", "Strengths"),

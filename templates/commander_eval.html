@@ -123,8 +123,9 @@
     {% endif %}
 
     {% if isGameChanger %}
+    {% set gcs = gameChangerCategories if gameChangerCategories else ([gameChangerCategory] if gameChangerCategory else []) %}
     <div class="eval-notice" style="margin-top: 1rem;">
-        🚨 {{ card['name'] }} is a <strong>Game Changer</strong> — must be declared before the game in Commander bracket system.
+        🚨 {{ card['name'] }} is a <strong>Game Changer</strong>{% if gcs %} ({{ gcs | join(', ') }}){% endif %} — must be declared before the game in the Commander bracket system.{% if 'Permanent Fast Mana' in gcs %} Permanent Fast Mana Game Changers are not allowed in Brackets 1–3 and are capped at three in Bracket 4.{% endif %}
     </div>
     {% endif %}
 

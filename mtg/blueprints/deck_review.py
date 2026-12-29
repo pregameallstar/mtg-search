@@ -17,6 +17,7 @@ from flask import (
 )
 import mtg.review_cache as review_cache
 from mtg import deck_review
+from mtg.bracket_rules import BRACKET_NAMES
 from mtg.deck_brief import (
     brief_from_deck,
     brief_is_empty,
@@ -231,6 +232,7 @@ def deck_review_page():
         selected_brief=selected_brief,
         selected_brief_data=selected_brief_data,
         reports=reports,
+        bracket_names=BRACKET_NAMES,
     )
 
 

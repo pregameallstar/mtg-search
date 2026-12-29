@@ -9,6 +9,12 @@ from __future__ import annotations
 
 from typing import Any
 
+from mtg.bracket_rules import (
+    game_changer_categories,
+    game_changer_category,
+    is_game_changer,
+)
+from mtg.card_policy import override_commander_legality
 from mtg.storage import clean_name
 
 
@@ -54,7 +60,15 @@ def lookup_card(db, card: dict) -> dict | None:
     if row is None:
         return None
     data = dict(row)
-    data["legalities"] = {"commander": data.pop("commanderLegality", "")}
+    data["legalities"] = {
+        "commander": override_commander_legality(
+            data.get("name"), data.pop("commanderLegality", "")
+        )
+    }
+    # Use the current curated Game Changer snapshot instead of a lagging DB flag.
+    data["isGameChanger"] = is_game_changer(data)
+    data["gameChangerCategory"] = game_changer_category(data)
+    data["gameChangerCategories"] = list(game_changer_categories(data))
 
     # Include other faces' oracle text so DFC roles are not missed.
     face_ids = [

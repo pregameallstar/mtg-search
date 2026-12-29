@@ -1,13 +1,13 @@
 {
-  "version": "20260925",
-  "effective_date": "2026-09-25",
-  "source_url": "https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt",
-  "sha256": "8d860e451f20f38865b725b42d82feb714c725373dd8f3b32b8652b3eeb070ca",
-  "fetched_at": "2026-11-01T15:34:16.631816+00:00",
-  "rule_count": 3172,
+  "version": "20261106",
+  "effective_date": "2026-11-06",
+  "source_url": "https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt",
+  "sha256": "807716e25471680e7c5d1c679cacd023e56ce0c2642749e1c731dd1f546ebf97",
+  "fetched_at": "2026-12-15T23:49:03.014300+00:00",
+  "rule_count": 3196,
   "counts": {
-    "cr": 3108,
-    "commander": 64
+    "cr": 3124,
+    "commander": 72
   },
-  "changed": false
+  "changed": true
 }

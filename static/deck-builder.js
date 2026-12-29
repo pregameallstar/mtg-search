@@ -3718,6 +3718,7 @@
         var badge = $('#deck-bracket-badge');
         if (badge) {
             var label = bracket.estimate == null ? 'Bracket unknown' : 'Est. bracket ' + bracket.estimate;
+            if (bracket.name) label += ' — ' + bracket.name;
             if (bracket.confidence) label += ' · ' + bracket.confidence;
             if (salt.score != null) label += ' · Salt ' + salt.score;
             badge.textContent = label;
@@ -3768,7 +3769,7 @@
                 '<div class="commander-slot-filled">' +
                     '<img src="' + escapeAttr(c.imageUrl || '') + '" alt="' + escapeAttr(c.name || '') + '" class="commander-card-img">' +
                     '<div class="commander-card-info">' +
-                        '<div class="commander-card-name">' + escapeHtml(c.name || '') + '</div>' +
+                        '<div class="commander-card-name">' + escapeHtml(c.name || '') + gameChangerBadgeHtml(c) + '</div>' +
                         '<div class="commander-card-type">' + escapeHtml(c.type || '') + '</div>' +
                         '<div class="commander-card-ci">Color Identity: ' + commanderCI + '</div>' +
                     '</div>' +
@@ -4009,6 +4010,7 @@
             '<span class="card-quantity">' + card.quantity + '×</span>' +
             '<span class="card-note-indicator' + (card.note ? ' has-note' : '') + '" title="' + escapeAttr(card.note || 'No note') + '">📝</span>' +
             '<span class="card-name-text" title="' + escapeAttr(card.name) + '">' + escapeHtml(card.name) + '</span>' +
+            gameChangerBadgeHtml(card) +
             '<span class="card-mana-cost">' + renderManaSymbols(card.manaCost || '') + '</span>' +
             '<span class="card-price">' + formatPrice(getCardPrice(card)) + '</span>' +
             renderCardTagSummary(card, sectionName) +
@@ -4228,6 +4230,32 @@
         '</button>';
     }
 
+    function isGameChangerCard(card) {
+        if (!card) return false;
+        var flag = card.isGameChanger;
+        if (flag === true || flag === 1) return true;
+        if (typeof flag === 'string') {
+            flag = flag.trim().toLowerCase();
+            if (flag === '1' || flag === 'true' || flag === 'yes') return true;
+        }
+        return Array.isArray(card.gameChangerCategories) &&
+            card.gameChangerCategories.length > 0;
+    }
+
+    function gameChangerBadgeHtml(card) {
+        if (!isGameChangerCard(card)) return '';
+        var categories = [];
+        if (Array.isArray(card.gameChangerCategories)) {
+            categories = card.gameChangerCategories.filter(Boolean);
+        } else if (card.gameChangerCategory) {
+            categories = [card.gameChangerCategory];
+        }
+        var label = 'Game Changer';
+        if (categories.length) label += ' · ' + categories.join(' · ');
+        return '<span class="card-gamechanger-badge" title="' + escapeAttr(label) +
+            '" aria-label="' + escapeAttr(label) + '">Game Changer</span>';
+    }
+
     function renderCardRow(card) {
         var isOffColor = isOffColorCard(card);
         var offColorClass = isOffColor ? ' card-off-color' : '';
@@ -4240,6 +4268,7 @@
             (shouldShowQuantityWarning(card) ? '<span class="qty-warn-icon" title="Exceeds singleton limit">⚠</span>' : '') +
             '<span class="card-note-indicator' + (card.note ? ' has-note' : '') + '" title="' + escapeAttr(card.note || 'No note') + '">📝</span>' +
             '<span class="card-name-text" title="' + escapeAttr(card.name) + '">' + escapeHtml(card.name) + '</span>' +
+            gameChangerBadgeHtml(card) +
             '<span class="card-mana-cost">' + renderManaSymbols(card.manaCost || '') + '</span>' +
             '<span class="card-price">' + formatPrice(getCardPrice(card)) + '</span>' +
             renderCardTagSummary(card, '') +

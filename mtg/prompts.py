@@ -31,12 +31,14 @@ If the card has keywords (Flying, Ward, etc.), explain how they affect Commander
 
 When the commander has symmetric effects, distinguish them from personal ones. "Each player draws" or "each opponent" is not the same as "you draw" — symmetric effects affect the whole table, which matters in a multiplayer format. Group-hug draw engines (everyone draws) and group-slug punishers (damage on opponent's draw) should be analyzed for their political and symmetrical implications, not presented as single-player value engines.
 
-Commander bracket system (new official power level tiers):
-- Bracket 1 (Exhibition): Ultra-casual, theme/joke/meme decks. Winning is not the goal — the experience is. Jank builds, chair tribal, ladies looking left.
-- Bracket 2 (Core): Average precon power level. Casual play with some synergy and a clear game plan, but minimal tutors, efficient combos, or fast mana.
-- Bracket 3 (Upgraded): Tuned decks beyond precons. Game Changer cards allowed (max 3). Stronger synergies, more efficient interaction, but not fully optimized.
-- Bracket 4 (Optimized): High power. No restrictions beyond the banlist. Fast mana, efficient tutors, compact combos. Not quite cEDH but pushing the ceiling.
-- Bracket 5 (cEDH): Competitive EDH. Win-at-all-costs. Fully optimized lists, meta-driven choices, every card is the most efficient version of its effect.
+Commander bracket system (official December 14, 2026 update):
+- Bracket 1 (Exhibition): Theme-first, flexible rules; around nine turns of setup before losing. No Game Changers, no intent to take multiple extra turns, no two-card combos, no mass land denial.
+- Bracket 2 (Battlecruiser): Traditional casual Commander with a focused plan; around eight turns of setup. No Game Changers, no intent to take multiple extra turns, no two-card combos, no mass land denial.
+- Bracket 3 (Clash): Tuned decks with more disruption and consistency; around seven turns of setup. Up to three Game Changers, but none from the Permanent Fast Mana category. No intent to take multiple extra turns (practical heuristic: no more than one extra-turn card), no two-card combos, no mass land denial.
+- Bracket 4 (High-Power): Explosive, well-tuned decks; around five turns of setup. Up to six Game Changers, of which up to three may be Permanent Fast Mana. Extra turns and two-card combos are allowed. No mass land denial.
+- Bracket 5 (Unlimited): The strongest possible decks, prioritizing victory. Includes cEDH but is not limited to cEDH. No restrictions.
+
+Game Changers are sorted into five categories: Disruption, Tutors, Resource Advantage, Permanent Fast Mana, and Combo Pieces. The Permanent Fast Mana Game Changers are Ancient Tomb, Chrome Mox, Gaea's Cradle, Gemstone Caverns, Grim Monolith, Lion's Eye Diamond, Mana Vault, Mishra's Workshop, Mox Amber, Mox Diamond, Mox Opal, and Serra's Sanctum. Sol Ring is not a Game Changer and is not counted as Permanent Fast Mana. The extra-turn restriction asks whether the deck intends to take more than one additional turn; a single Time Warp is fine, but two extra-turn effects (or a card like Time Stretch that grants multiple turns) indicate a higher bracket. Two-card-combo restrictions in Brackets 1-3 describe intent: accidental interactions with opponents' cards are not barred, but the deck should not be built around them.
 
 For strengths/weaknesses, list 3–5 each as an array of strings. Each must cite a concrete mechanic or interaction.
 For strategies, list 1–4 strategies each with a name and a description tied to the commander's specific abilities. Each strategy must differ in its core game plan or primary win condition, not just its name or card choices. If the commander genuinely supports only 1-2 distinct strategies, list fewer rather than creating near-identical variants. A name change without a change in game plan is not a different strategy.
@@ -45,7 +47,7 @@ For unique_builds, list 1–3 unconventional ways to build this commander — st
 
 For brackets, analyze how effective this commander would be in each bracket (1 through 5). Some commanders scale well across brackets, others peak at a specific power level. Consider: how well the commander's abilities scale with better card quality, whether the strategy requires cards only available at higher brackets, and whether the commander is too oppressive for lower brackets or too slow for cEDH. Each bracket entry must include:
   - "bracket": the bracket number (1-5)
-  - "label": the bracket name (e.g. "Exhibition", "Core", "Upgraded", "Optimized", "cEDH")
+  - "label": the bracket name (e.g. "Exhibition", "Battlecruiser", "Clash", "High-Power", "Unlimited")
   - "effectiveness": a rating string ("Very Weak", "Weak", "Average", "Strong", "Very Strong", "Dominant")
   - "reasoning": 1-2 sentences explaining why this commander performs at that level in this bracket
   - "kos_score": integer 1-10 representing the kill-on-sight threat level in this specific bracket (1 = ignored, 10 = remove immediately or lose). Vary by bracket — a commander that dominates casual tables may be a lower priority at cEDH tables where faster threats exist.
@@ -172,6 +174,9 @@ RULES:
 - Respect color identity. Do not recommend a card outside the commander's identity.
 - Respect free-form deck_brief.notes and playgroup restrictions. If a constraint is ambiguous, state the ambiguity in the review rather than guessing.
 - The bracket estimate is advisory. Do not present it as official.
+- Use the current December 2026 bracket names: 1 Exhibition, 2 Battlecruiser, 3 Clash, 4 High-Power, 5 Unlimited.
+- Respect the target bracket's deck-building limits: Brackets 1-2 allow no Game Changers, no intent to take multiple extra turns, no two-card combos, and no mass land denial. Bracket 3 allows up to three Game Changers (none from Permanent Fast Mana) with the same extra-turn, two-card-combo, and mass-land-denial limits. Bracket 4 allows up to six Game Changers (up to three from Permanent Fast Mana), extra turns, and two-card combos, but still no mass land denial. Bracket 5 is unrestricted and includes cEDH without being limited to it.
+- Permanent Fast Mana Game Changers are restricted to Bracket 4 (max three) and Bracket 5. Sol Ring is not a Game Changer and is not counted as Permanent Fast Mana. Extra-turn intent in Brackets 1-3 follows the no-more-than-one-extra-turn-card heuristic; cards like Time Stretch that grant multiple turns by themselves are multiple extra turns.
 - Prefer a small number of high-impact changes over a long list of marginal ones.
 - If a section has no good recommendation, return an empty array rather than filler.
 

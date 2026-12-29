@@ -23,6 +23,7 @@ services:
       - ./deck_reviews:/app/deck_reviews
       - ./deck_deep_dives:/app/deck_deep_dives
       - ./prompt_store:/app/prompt_store
+      - ./config_data:/app/config_data
       - ./chat_data:/app/chat_data
       - ./.secret_key:/app/.secret_key
       - ./.last_ingest.json:/app/.last_ingest.json

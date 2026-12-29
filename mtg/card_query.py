@@ -16,6 +16,16 @@ import sqlite3
 from dataclasses import dataclass
 from typing import Any
 
+from mtg import card_policy
+from mtg.bracket_rules import (
+    REMOVED_GAME_CHANGERS,
+    active_game_changer_names,
+    game_changer_categories,
+    game_changer_category,
+    game_changer_category_names,
+    game_changer_policy_authoritative,
+    is_game_changer,
+)
 from mtg.shared import DEFAULT_PER_PAGE, VALID_FORMATS, _ENGLISH_SIDE
 from mtg.similarity import normalize_dash, wubrg_sort
 from mtg.images import card_image_url
@@ -240,6 +250,7 @@ def build_search_query(args: Any) -> SearchQuery:
 
     # Search 2.0 filters.
     game_changer = _raw_get(args, "game_changer", "")
+    game_changer_category = _text(args, "game_changer_category")
     edhrec_max = _optional_int(args, "edhrec_max")
     edhrec_min = _optional_int(args, "edhrec_min")
     salt_min = _optional_float(args, "salt_min")
@@ -495,9 +506,29 @@ def build_search_query(args: Any) -> SearchQuery:
     # Format legality. The same join also serves commander_only.
     join_clause = ""
     fmt_lower = fmt.lower()
+    banned_policy_names = card_policy.active_banned_names()
+    banned_policy_list = (
+        sorted(banned_policy_names) if banned_policy_names is not None else None
+    )
     if fmt and fmt_lower in VALID_FORMATS:
         join_clause = "JOIN cardLegalities cl ON c.uuid = cl.uuid"
-        if legality == "banned":
+        if fmt_lower == "commander" and banned_policy_list is not None:
+            if legality == "banned":
+                if banned_policy_list:
+                    placeholders = ",".join("?" * len(banned_policy_list))
+                    where.append(f"{NAME_EXPR} IN ({placeholders})")
+                    params.extend(banned_policy_list)
+                else:
+                    where.append("1 = 0")
+            elif legality == "restricted":
+                where.append("cl.commander = 'Restricted'")
+            else:
+                where.append("cl.commander IN ('Legal', 'Banned')")
+                if banned_policy_list:
+                    placeholders = ",".join("?" * len(banned_policy_list))
+                    where.append(f"{NAME_EXPR} NOT IN ({placeholders})")
+                    params.extend(banned_policy_list)
+        elif legality == "banned":
             where.append(f"cl.{fmt_lower} = 'Banned'")
         elif legality == "restricted":
             where.append(f"cl.{fmt_lower} = 'Restricted'")
@@ -508,7 +539,14 @@ def build_search_query(args: Any) -> SearchQuery:
 
     if commander_only:
         join_clause = "JOIN cardLegalities cl ON c.uuid = cl.uuid"
-        where.append("cl.commander = 'Legal'")
+        if banned_policy_list is not None:
+            where.append("cl.commander IN ('Legal', 'Banned')")
+            if banned_policy_list:
+                placeholders = ",".join("?" * len(banned_policy_list))
+                where.append(f"{NAME_EXPR} NOT IN ({placeholders})")
+                params.extend(banned_policy_list)
+        else:
+            where.append("cl.commander = 'Legal'")
         where.append(CAN_BE_COMMANDER_SQL)
 
     # Boolean flags.
@@ -553,7 +591,37 @@ def build_search_query(args: Any) -> SearchQuery:
 
     # Search 2.0 metadata filters.
     if game_changer:
-        where.append("c.isGameChanger = 1")
+        # A saved administrator policy is authoritative; otherwise the curated
+        # built-in snapshot overrides a lagging DB flag.
+        gc_names = sorted(active_game_changer_names())
+        if game_changer_policy_authoritative():
+            if gc_names:
+                placeholders = ",".join("?" * len(gc_names))
+                where.append(f"{NAME_EXPR} IN ({placeholders})")
+                params.extend(gc_names)
+            else:
+                where.append("1 = 0")
+        else:
+            removed = sorted(REMOVED_GAME_CHANGERS)
+            placeholders = ",".join("?" * len(gc_names))
+            removed_placeholders = ",".join("?" * len(removed))
+            where.append(
+                f"((c.isGameChanger = 1 AND {NAME_EXPR} NOT IN ({removed_placeholders})) "
+                f"OR {NAME_EXPR} IN ({placeholders}))"
+            )
+            params.extend(removed)
+            params.extend(gc_names)
+    if game_changer_category:
+        gc_category_names = game_changer_category_names(game_changer_category)
+        if not gc_category_names:
+            warnings.append(
+                f"Unknown Game Changer category: {game_changer_category}"
+            )
+            where.append("1 = 0")
+        else:
+            placeholders = ",".join("?" * len(gc_category_names))
+            where.append(f"{NAME_EXPR} IN ({placeholders})")
+            params.extend(gc_category_names)
     if edhrec_max is not None:
         where.append("c.edhrecRank IS NOT NULL AND c.edhrecRank <= ?")
         params.append(edhrec_max)
@@ -619,7 +687,7 @@ def build_search_query(args: Any) -> SearchQuery:
         pow_val, tou_val, loy_val, rarities, games, fmt, set_code,
         is_reprint, is_reserved, is_funny, is_oversized, is_fullart,
         is_textless, is_promo, is_rebalanced, border, layout, frame,
-        game_changer, edhrec_max, edhrec_min, salt_min, salt_max, artist,
+        game_changer, game_changer_category, edhrec_max, edhrec_min, salt_min, salt_max, artist,
         watermark, set_type, release_after, release_before, produced_mana,
         finish, can_be_commander, commander_only, partner, is_timeshifted,
         is_story_spotlight, has_content_warning,
@@ -693,6 +761,7 @@ def build_search_query(args: Any) -> SearchQuery:
         "layout": layout,
         "frame": frame,
         "game_changer": game_changer,
+        "game_changer_category": game_changer_category,
         "edhrec_max": "" if edhrec_max is None else str(edhrec_max),
         "edhrec_min": "" if edhrec_min is None else str(edhrec_min),
         "salt_min": "" if salt_min is None else str(salt_min),
@@ -878,7 +947,8 @@ API_FILTER_KEYS = (
     "rarities", "games", "fmt", "legality", "set_code",
     "is_reprint", "is_reserved", "is_funny", "is_oversized", "is_fullart",
     "is_textless", "is_promo", "is_rebalanced", "border", "layout", "frame",
-    "game_changer", "edhrec_max", "edhrec_min", "salt_min", "salt_max",
+    "game_changer", "game_changer_category", "edhrec_max", "edhrec_min",
+    "salt_min", "salt_max",
     "artist", "watermark", "set_type", "release_after", "release_before",
     "produced_mana", "finish", "can_be_commander", "commander_only", "partner",
     "is_timeshifted", "is_story_spotlight", "has_content_warning",
@@ -887,6 +957,14 @@ API_FILTER_KEYS = (
 
 def card_row_to_dict(row: Any) -> dict[str, Any]:
     """Map a search result row to the API card shape."""
+    card_name = row["fullName"] or row["name"]
+    card_data = {
+        "name": row["name"],
+        "isGameChanger": is_game_changer({
+            "name": card_name,
+            "isGameChanger": row["isGameChanger"],
+        }),
+    }
     return {
         "name": row["name"],
         "fullName": row["fullName"],
@@ -904,7 +982,9 @@ def card_row_to_dict(row: Any) -> dict[str, Any]:
         "releaseDate": row["releaseDate"] or "",
         "edhrecRank": row["edhrecRank"],
         "edhrecSaltiness": row["edhrecSaltiness"],
-        "isGameChanger": bool(row["isGameChanger"]),
+        "isGameChanger": card_data["isGameChanger"],
+        "gameChangerCategory": game_changer_category(card_data),
+        "gameChangerCategories": list(game_changer_categories(card_data)),
         "imageUrl": card_image_url(row["scryfallId"] or ""),
     }
 

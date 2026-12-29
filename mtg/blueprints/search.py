@@ -26,6 +26,12 @@ from mtg.card_query import (
     result_to_api,
     run_search,
 )
+from mtg.bracket_rules import (
+    game_changer_categories,
+    game_changer_category,
+    is_game_changer,
+)
+from mtg.card_policy import override_commander_legality
 from mtg.roles import classify_roles
 from mtg.images import (
     VALID_IMAGE_FACES,
@@ -366,10 +372,21 @@ def card_detail(set_code, number):
             ).fetchall()
 
     role_info = classify_roles(dict(card))
+    card_for_display = dict(card)
+    card_for_display["isGameChanger"] = is_game_changer(card_for_display)
+    card_for_display["gameChangerCategory"] = game_changer_category(card_for_display)
+    card_for_display["gameChangerCategories"] = list(
+        game_changer_categories(card_for_display)
+    )
+    legalities_dict = dict(legalities) if legalities else {}
+    if legalities_dict:
+        legalities_dict["commander"] = override_commander_legality(
+            card_for_display.get("name"), legalities_dict.get("commander")
+        )
     template = "card_panel.html" if request.args.get("fragment") else "card.html"
     return render_template(
         template,
-        card=card, rulings=rulings, legalities=legalities,
+        card=card_for_display, rulings=rulings, legalities=legalities_dict,
         other_faces=other_faces, role_info=role_info,
     )
 

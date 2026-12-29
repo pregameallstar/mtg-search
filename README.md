@@ -321,7 +321,7 @@ See [`.env.example`](.env.example) for the complete annotated template.
 | Similarity | `/similar` | Find mechanically similar cards |
 | Commander Eval | `/commander-eval` | Analyze a commander |
 | MTG Chat | `/chat` | Chat with deck, card, and rules tools |
-| Configuration | `/config` | LLM, database, embeddings, MCP, prompts |
+| Configuration | `/config` | LLM, database, embeddings, MCP, prompts, banned/Game Changer policy |
 
 ### Keys and UI conventions
 
@@ -549,6 +549,18 @@ Open `/config` and verify the backend, base URL, model, and API key. For a compa
 ### MCP works locally but not from another machine
 
 The server binds loopback by default. Set `MCP_HOST=0.0.0.0` intentionally, then configure `MCP_ALLOWED_HOSTS` and `MCP_ALLOWED_ORIGINS` / `MCP_CORS_ORIGINS` for the remote client. Do not expose an unauthenticated MCP port to the public internet.
+
+### Commander banned list and Game Changers
+
+The **Configuration → Commander Banned List & Game Changers** section lets an administrator edit:
+
+- The Commander banned list (one card name per line).
+- The Game Changer list, organized into editable categories.
+- Category names: add, rename, or remove categories as Wizards updates them.
+
+Changes are stored in `config_data/card_policy.json` and take effect immediately across search, deck legality/analysis, brackets, Deck Doctor, and MCP tools. The **Permanent Fast Mana** category continues to drive the Bracket 3/4 fast-mana limits. A **Reset to Built-in Defaults** button removes the custom file and restores the built-in Game Changer snapshot and database Commander bans.
+
+The same data is available through `GET /config/card-policy` and `POST /config/card-policy` (JSON or form; mutations require the session CSRF token via `X-CSRF-Token` or `csrf_token`).
 
 ### Docker bind mounts create directories instead of files
 

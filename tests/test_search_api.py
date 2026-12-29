@@ -75,7 +75,9 @@ def test_api_search_filters_and_sort(client):
 
 def test_api_search_new_filters(client):
     data = client.get("/api/search", query_string={"game_changer": "1"}).get_json()
-    assert [card["name"] for card in data["cards"]] == ["Test 100% Card"]
+    assert {card["name"] for card in data["cards"]} == {
+        "Test 100% Card", "Rhystic Study",
+    }
 
     data = client.get("/api/search", query_string={"salt_min": "1"}).get_json()
     assert [card["name"] for card in data["cards"]] == ["Rhystic Study"]

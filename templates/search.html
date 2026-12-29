@@ -185,6 +185,14 @@
                 <label class="chip {% if game_changer %}active{% endif %}">
                     <input type="checkbox" name="game_changer" value="1" {% if game_changer %}checked{% endif %}> Game Changer
                 </label>
+                <label>GC category
+                    <select name="game_changer_category">
+                        <option value="">Any</option>
+                        {% for gc_cat in ['Disruption', 'Tutors', 'Resource Advantage', 'Permanent Fast Mana', 'Combo Pieces'] %}
+                        <option value="{{ gc_cat }}" {% if game_changer_category==gc_cat %}selected{% endif %}>{{ gc_cat }}</option>
+                        {% endfor %}
+                    </select>
+                </label>
                 <label>EDHREC top <input type="number" name="edhrec_max" value="{{ edhrec_max }}" min="1" placeholder="e.g. 500" style="width:7em"></label>
                 <label>EDHREC rank ≥ <input type="number" name="edhrec_min" value="{{ edhrec_min }}" min="0" placeholder="any" style="width:7em"></label>
                 <label>Salt ≥ <input type="number" step="0.01" name="salt_min" value="{{ salt_min }}" min="0" style="width:6em"></label>
@@ -265,6 +273,7 @@
 {% if layout %}{{ badges.append('Layout: ' + layout) or '' }}{% endif %}
 {% if frame %}{{ badges.append('Frame: ' + frame) or '' }}{% endif %}
 {% if game_changer %}{{ badges.append('Game Changer') or '' }}{% endif %}
+{% if game_changer_category %}{{ badges.append('GC category: ' + game_changer_category) or '' }}{% endif %}
 {% if edhrec_max %}{{ badges.append('EDHREC top ' + edhrec_max) or '' }}{% endif %}
 {% if edhrec_min %}{{ badges.append('EDHREC rank ≥ ' + edhrec_min) or '' }}{% endif %}
 {% if salt_min %}{{ badges.append('Salt ≥ ' + salt_min) or '' }}{% endif %}

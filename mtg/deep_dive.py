@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Mapping
 from urllib.parse import quote
 
+from mtg.card_policy import policy_fingerprint
 from mtg.deck_brief import (
     brief_caps,
     brief_fingerprint,
@@ -276,6 +277,7 @@ def build_manifest(
             "simSeed": sim.get("seed") if sim else None,
             "simulations": sim.get("simulations") if sim else None,
             "rolesVersion": audit.get("rolesVersion"),
+            "policyHash": policy_fingerprint(),
             "profileVersion": profile.get("version"),
             "llmUsed": bool(options.get("use_llm") and analysis),
             "llmModel": str(options.get("llmModel") or ""),
@@ -407,6 +409,9 @@ def report_is_stale(report: Mapping[str, Any], deck: Mapping[str, Any]) -> tuple
     brief = brief_from_deck(deck)
     if provenance.get("briefHash") != brief_fingerprint(brief):
         return True, "The deck brief changed since this report was generated."
+    expected_policy = provenance.get("policyHash")
+    if expected_policy and expected_policy != policy_fingerprint():
+        return True, "The Commander card policy changed since this report was generated."
     goldfish = deck.get("goldfish") if isinstance(deck.get("goldfish"), Mapping) else {}
     if str(provenance.get("goldfishSignature") or "") != str(goldfish.get("signature") or ""):
         return True, "The saved goldfish changed since this report was generated."

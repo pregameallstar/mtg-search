@@ -1,15 +1,26 @@
 """Advisory Commander bracket and salt estimation.
 
 Bracket output is a transparent signal report, not an official ruling. The
-thresholds live in :mod:`mtg.bracket_rules` so they can be revised without
-changing the analysis pipeline.
+thresholds and curated lists live in :mod:`mtg.bracket_rules` so they can be
+revised without changing the analysis pipeline.
+
+Current rules snapshot: Commander Brackets Beta Update, December 14, 2026.
 """
 
 from __future__ import annotations
 
 from typing import Any, Iterable, Mapping
 
-from mtg.bracket_rules import BRACKET_RULES, FAST_MANA_NAMES
+from mtg.bracket_rules import (
+    BRACKET_NAMES,
+    BRACKET_RULES,
+    FAST_MANA_NAMES,
+    extra_turns_from_card,
+    game_changer_categories,
+    game_changer_category_order,
+    is_game_changer,
+    permanent_fast_mana_names,
+)
 from mtg.roles import classify_roles
 
 
@@ -47,7 +58,7 @@ def estimate_bracket(
     *,
     target_bracket: int | None = None,
     combo_count: int | None = None,
-    rules: Mapping[int, Mapping[str, int]] | None = None,
+    rules: Mapping[int, Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Return an advisory bracket estimate plus the signals behind it."""
     rules = rules or BRACKET_RULES
@@ -57,10 +68,17 @@ def estimate_bracket(
 
     role_cards: dict[str, list[str]] = {}
     game_changers: list[str] = []
+    category_order = game_changer_category_order()
+    category_cards: dict[str, list[str]] = {
+        category: [] for category in category_order
+    }
+    permanent_fast_mana_allowed = permanent_fast_mana_names()
+    permanent_fast_mana: list[str] = []
     fast_mana: list[str] = []
     salt_cards: list[tuple[str, float]] = []
     mana_values: list[float] = []
     interaction_count = 0
+    extra_turn_total = 0
 
     for card in cards:
         is_commander = commander is not None and card is commander
@@ -69,12 +87,26 @@ def estimate_bracket(
         for role in roles:
             role_cards.setdefault(role, []).append(name)
 
-        if card.get("isGameChanger") in (1, True, "1", "true", "True"):
-            game_changers.append(name)
-        if name in FAST_MANA_NAMES and name not in fast_mana:
-            fast_mana.append(name)
-        if "Fast Mana" in roles and name not in fast_mana:
-            fast_mana.append(name)
+        if is_game_changer(card):
+            if name not in game_changers:
+                game_changers.append(name)
+            categories = game_changer_categories(card)
+            for category in categories:
+                if category not in category_cards:
+                    category_cards[category] = []
+                if name not in category_cards[category]:
+                    category_cards[category].append(name)
+            if ("Permanent Fast Mana" in categories
+                    or name in permanent_fast_mana_allowed):
+                if name not in permanent_fast_mana:
+                    permanent_fast_mana.append(name)
+
+        if name in FAST_MANA_NAMES or "Fast Mana" in roles:
+            if name not in fast_mana:
+                fast_mana.append(name)
+
+        if "Extra Turns" in roles:
+            extra_turn_total += max(1, extra_turns_from_card(card))
 
         salt = _number(card.get("edhrecSaltiness"))
         if salt is not None:
@@ -105,6 +137,11 @@ def estimate_bracket(
         for name, score in sorted(salt_cards, key=lambda item: item[1], reverse=True)[:5]
     ]
 
+    # "No intent to take multiple extra turns": more than one extra-turn card,
+    # or a single card that itself grants multiple additional turns.
+    extra_turn_intent = len(extra_turns) >= 2 or extra_turn_total > 1
+    effective_extra_turns = max(len(extra_turns), 2 if extra_turn_intent else 0)
+
     signals = [
         _signal("game_changers", "Game Changers", len(game_changers), game_changers,
                 _severity(len(game_changers), (1, 4))),
@@ -118,7 +155,24 @@ def estimate_bracket(
                 _severity(len(fast_mana), (2, 5))),
         _signal("board_wipes", "Board wipes", len(wipes), wipes,
                 _severity(len(wipes), (3, 6))),
+        _signal(
+            "permanent_fast_mana",
+            "Permanent Fast Mana (Game Changers)",
+            len(permanent_fast_mana),
+            permanent_fast_mana,
+            _severity(len(permanent_fast_mana), (1, 4)),
+        ),
     ]
+    if combo_count is not None:
+        signals.append(
+            _signal(
+                "two_card_combos",
+                "Two-card combos",
+                max(0, int(combo_count)),
+                [],
+                _severity(max(0, int(combo_count)), (1, 3)),
+            )
+        )
     if salt_avg is not None:
         signals.append({
             "key": "salt",
@@ -130,15 +184,25 @@ def estimate_bracket(
             "severity": "warning" if salt_avg >= 2.0 else "info",
         })
 
-    # Provisional score. Start at 2 (average precon) and raise for signals.
+    # Provisional score. Start at 2 (Battlecruiser baseline) and raise for
+    # signals using the December 2026 bracket boundaries.
     score = 2
-    if len(game_changers) > 3:
+    if len(game_changers) > 6:
+        score = max(score, 5)
+    elif len(game_changers) > 3:
         score = max(score, 4)
     elif game_changers:
         score = max(score, 3)
-    if mld:
+    # Permanent Fast Mana Game Changers are excluded from Brackets 1-3 and
+    # capped at three in Bracket 4.
+    if len(permanent_fast_mana) > 3:
+        score = max(score, 5)
+    elif permanent_fast_mana:
         score = max(score, 4)
-    if len(extra_turns) >= 2:
+    # Mass land denial is excluded from Bracket 4 as well; only Unlimited allows it.
+    if mld:
+        score = max(score, 5)
+    if extra_turn_intent:
         score = max(score, 4)
     if len(tutors) >= 5:
         score = max(score, 4)
@@ -155,15 +219,17 @@ def estimate_bracket(
     # with an expensive curve into "bracket 2", contradicting its own signals.
     escalating = (
         bool(game_changers)
+        or bool(permanent_fast_mana)
         or bool(mld)
-        or len(extra_turns) >= 2
+        or extra_turn_intent
         or len(tutors) >= 5
         or len(fast_mana) >= 3
         or bool(combo_count)
     )
     if avg_mv is not None and avg_mv >= 4.0 and not escalating:
         score = min(score, 2)
-    if (not game_changers and not mld and not extra_turns and not fast_mana
+    if (not game_changers and not permanent_fast_mana and not mld
+            and not extra_turns and not fast_mana
             and len(tutors) <= 2 and not combo_count):
         score = min(score, 3)
     score = max(1, min(5, score))
@@ -176,11 +242,21 @@ def estimate_bracket(
     if not salt_cards:
         notes.append("Salt scores unavailable for some cards.")
 
+    category_summary = {
+        category: names
+        for category, names in category_cards.items()
+        if names
+    }
+
     result = {
         "estimate": score,
+        "name": BRACKET_NAMES.get(score, ""),
+        "bracket_name": BRACKET_NAMES.get(score, ""),
         "range": [low, high],
         "confidence": "high" if combo_count is not None else "medium",
         "signals": signals,
+        "gameChangerCategories": category_summary,
+        "extraTurnIntent": extra_turn_intent,
         "salt": {
             "average": salt_avg,
             "score": max(0, min(100, round(salt_avg * 25))) if salt_avg is not None else None,
@@ -201,16 +277,24 @@ def estimate_bracket(
         limits = rules.get(target, {})
         over = []
         checks = (
-            ("game_changers", len(game_changers), "max_game_changers"),
-            ("mass_land_denial", len(mld), "max_mass_land_denial"),
-            ("extra_turns", len(extra_turns), "max_extra_turns"),
-            ("tutors", len(tutors), "max_tutors"),
-            ("fast_mana", len(fast_mana), "max_fast_mana"),
+            ("game_changers", len(game_changers), limits.get("max_game_changers")),
+            ("permanent_fast_mana", len(permanent_fast_mana),
+             limits.get("max_permanent_fast_mana", limits.get("max_fast_mana"))),
+            ("mass_land_denial", len(mld), limits.get("max_mass_land_denial")),
+            ("extra_turns", effective_extra_turns, limits.get("max_extra_turns")),
+            ("tutors", len(tutors), limits.get("max_tutors")),
         )
-        for key, count, limit_key in checks:
-            limit = limits.get(limit_key)
+        for key, count, limit in checks:
             if limit is not None and count > limit:
                 over.append({"key": key, "count": count, "limit": limit})
+        combo_limit = limits.get("max_two_card_combos")
+        if (combo_count is not None and combo_limit is not None
+                and combo_count > combo_limit):
+            over.append({
+                "key": "two_card_combos",
+                "count": combo_count,
+                "limit": combo_limit,
+            })
         if over or score > target:
             status = "over"
         elif score == target:
@@ -219,6 +303,7 @@ def estimate_bracket(
             status = "below"
         result["target_fit"] = {
             "target": target,
+            "target_name": BRACKET_NAMES.get(target, ""),
             "status": status,
             "over": over,
         }

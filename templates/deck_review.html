@@ -32,7 +32,7 @@
             <select id="review-target-bracket">
                 <option value="">Auto</option>
                 {% for n in [1,2,3,4,5] %}
-                <option value="{{ n }}">{{ n }}</option>
+                <option value="{{ n }}">{{ n }} — {{ bracket_names.get(n, '') }}</option>
                 {% endfor %}
             </select>
         </label>
@@ -503,6 +503,7 @@
         html += '<p>' + esc(summary) + '</p></div>';
         html += '<div class="review-score"><strong>' + esc(health.score != null ? health.score : '--') + '</strong><span>health / 100</span>';
         html += '<div class="review-bracket">Bracket ' + esc(bracket.estimate != null ? bracket.estimate : '—') +
+            (bracket.name ? ' — ' + esc(bracket.name) : '') +
             (salt.score != null ? ' · Salt ' + esc(salt.score) : '') + '</div></div>';
         html += '</div>';
 
@@ -542,8 +543,19 @@
         html += '<div><span>Average mana value</span><strong>' + esc(curve.averageMv != null ? curve.averageMv : '—') + '</strong></div>';
         html += '<div><span>Lands</span><strong>' + esc(curve.landCount != null ? curve.landCount : '—') + '</strong></div>';
         html += '<div><span>Ramp</span><strong>' + esc(curve.rampCount != null ? curve.rampCount : '—') + '</strong></div>';
+        html += '<div><span>Bracket</span><strong>' + esc(bracket.estimate != null ? bracket.estimate : '—') +
+            (bracket.name ? ' — ' + esc(bracket.name) : '') + '</strong></div>';
         html += '<div><span>Bracket confidence</span><strong>' + esc(bracket.confidence || '—') + '</strong></div>';
         html += '</div>';
+        if (bracket.target_fit && bracket.target_fit.target != null) {
+            var fit = bracket.target_fit;
+            var overBits = (Array.isArray(fit.over) ? fit.over : []).map(function (item) {
+                return (item.key || 'limit') + ' ' + item.count + ' > ' + item.limit;
+            });
+            html += '<div class="review-legality ' + (fit.status === 'over' ? 'review-legality-bad' : 'review-legality-ok') + '">' +
+                'Target: Bracket ' + esc(fit.target) + (fit.target_name ? ' — ' + esc(fit.target_name) : '') +
+                ' · ' + esc(fit.status || '') + (overBits.length ? ' (' + esc(overBits.join('; ')) + ')' : '') + '</div>';
+        }
         if (legality.legal === false) {
             html += '<div class="review-legality review-legality-bad"><strong>Legality: illegal</strong>' +
                 messageList(legality.errors) + messageList(legality.warnings) + '</div>';
@@ -596,6 +608,19 @@
                     : '';
                 html += '<li><div class="review-item-line"><strong>' + esc(signal.label || signal.key) +
                     '</strong><span>' + esc(signal.count) + '</span></div><span>' + esc(cards) + '</span></li>';
+            });
+            html += '</ul></section>';
+        }
+        var gcCategories = bracket.gameChangerCategories && typeof bracket.gameChangerCategories === 'object'
+            ? bracket.gameChangerCategories : {};
+        var gcCategoryKeys = Object.keys(gcCategories);
+        if (gcCategoryKeys.length) {
+            html += '<section><h3>Game Changer categories</h3><ul class="review-list">';
+            gcCategoryKeys.forEach(function (category) {
+                var names = Array.isArray(gcCategories[category]) ? gcCategories[category] : [];
+                html += '<li><div class="review-item-line"><strong>' + esc(category) +
+                    '</strong><span>' + esc(names.length) + '</span></div><span>' +
+                    esc(names.join(', ')) + '</span></li>';
             });
             html += '</ul></section>';
         }

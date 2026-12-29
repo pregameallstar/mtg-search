@@ -13,6 +13,7 @@ from flask import (
     abort, current_app,
 )
 
+from mtg import card_policy as card_policy_store
 from mtg import chat_store
 from mtg.shared import get_db, resolve_bind_path, DATABASE, db_path
 from mtg.csrf import csrf_ok
@@ -48,6 +49,10 @@ def _same_origin_request():
 
 def _csrf_ok():
     token = request.form.get("csrf_token") or request.headers.get("X-CSRF-Token")
+    if not token:
+        payload = request.get_json(silent=True)
+        if isinstance(payload, dict):
+            token = payload.get("csrf_token")
     return csrf_ok(token)
 
 
@@ -118,6 +123,20 @@ def config_page():
                     session["history_warning_days"] = str(threshold)
             except ValueError:
                 session.pop("history_warning_days", None)
+        # Commander banned list / Game Changer categories
+        if request.form.get("save_card_policy") == "1":
+            try:
+                card_policy_store.save_policy(_form_card_policy_payload())
+            except ValueError as exc:
+                return jsonify({"error": str(exc)}), 400
+            return redirect(
+                url_for("config.config_page", saved="card-policy") + "#card-policy"
+            )
+        if request.form.get("reset_card_policy") == "1":
+            card_policy_store.reset_policy()
+            return redirect(
+                url_for("config.config_page", saved="card-policy-reset") + "#card-policy"
+            )
         return redirect(url_for("config.config_page"))
 
     llm_backend = (session.get("llm_backend") or os.environ.get("LLM_BACKEND", "openai"))
@@ -157,11 +176,20 @@ def config_page():
 
     embed_status = embed.status()
 
+    policy_db = None
+    try:
+        policy_db = get_db()
+    except Exception:
+        policy_db = None
+    policy_view = card_policy_store.policy_for_display(policy_db)
+
     return render_template("config.html",
                            llm_backend=llm_backend,
                            llm_base_url=llm_base_url,
                            llm_model=llm_model,
                            llm_has_key=llm_has_key,
+                           card_policy=policy_view,
+                           saved_section=request.args.get("saved", ""),
                            eval_prompt=eval_prompt,
                            deepdive_prompt=deepdive_prompt,
                            verify_prompt=verify_prompt,
@@ -210,6 +238,123 @@ def embed_build():
             pass
     threading.Thread(target=_build, daemon=True).start()
     return jsonify({"success": True})
+
+
+def _split_name_lines(value) -> list[str]:
+    if isinstance(value, (list, tuple)):
+        return [str(item).strip() for item in value if str(item).strip()]
+    return [
+        line.strip()
+        for line in str(value or "").replace(",", "\n").splitlines()
+        if line.strip()
+    ]
+
+
+def _form_card_policy_payload() -> dict:
+    """Parse the card-policy form/API fields into a save_policy payload."""
+    payload: dict = {}
+    if "banned" in request.form or "banned_cards" in request.form:
+        raw = (
+            request.form.get("banned_cards")
+            if "banned_cards" in request.form
+            else request.form.get("banned", "")
+        )
+        payload["banned"] = _split_name_lines(raw)
+    if "game_changer_categories" in request.form:
+        raw_categories = request.form.get("game_changer_categories", "").strip()
+        if raw_categories:
+            try:
+                categories = json.loads(raw_categories)
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"Invalid game_changer_categories JSON: {exc}") from exc
+            if not isinstance(categories, dict):
+                raise ValueError("game_changer_categories must be a JSON object.")
+            payload["gameChangerCategories"] = categories
+    elif ("gc_category_name" in request.form
+          or "category_name" in request.form
+          or "gc_category_cards" in request.form
+          or "category_cards" in request.form):
+        names = request.form.getlist("gc_category_name")
+        if not names:
+            names = request.form.getlist("category_name")
+        cards = request.form.getlist("gc_category_cards")
+        if not cards:
+            cards = request.form.getlist("category_cards")
+        categories: dict[str, list[str]] = {}
+        for index, raw_name in enumerate(names):
+            name = str(raw_name or "").strip()
+            if not name:
+                continue
+            raw_cards = cards[index] if index < len(cards) else ""
+            categories[name] = _split_name_lines(raw_cards)
+        payload["gameChangerCategories"] = categories
+    return payload
+
+
+@config_bp.route("/card-policy", methods=["GET", "POST"])
+def card_policy_page():
+    """Administrator endpoint for the Commander banned/Game Changer lists."""
+    if request.method == "GET":
+        policy_db = None
+        try:
+            policy_db = get_db()
+        except Exception:
+            pass
+        return jsonify(card_policy_store.policy_for_display(policy_db))
+
+    if not _same_origin_request() or not _csrf_ok():
+        abort(403)
+
+    if request.is_json:
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict):
+            return jsonify({"error": "JSON body must be an object."}), 400
+        try:
+            action = str(payload.get("action") or "").strip().lower()
+            if payload.get("reset") or action == "reset":
+                card_policy_store.reset_policy()
+            elif action in ("add_game_changer", "add-game-changer"):
+                card_policy_store.add_game_changer(
+                    str(payload.get("name") or ""),
+                    payload.get("category"),
+                )
+            elif action in ("remove_game_changer", "remove-game-changer"):
+                card_policy_store.remove_game_changer(str(payload.get("name") or ""))
+            elif action in ("add_category", "add-category"):
+                card_policy_store.add_category(
+                    str(payload.get("category") or payload.get("name") or ""),
+                    payload.get("cards"),
+                )
+            elif action in ("remove_category", "remove-category"):
+                card_policy_store.remove_category(
+                    str(payload.get("category") or payload.get("name") or "")
+                )
+            else:
+                card_policy_store.save_policy(payload)
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        policy_db = None
+        try:
+            policy_db = get_db()
+        except Exception:
+            pass
+        return jsonify({
+            "success": True,
+            "policy": card_policy_store.policy_for_display(policy_db),
+        })
+
+    if request.form.get("reset_card_policy") == "1":
+        card_policy_store.reset_policy()
+        return redirect(
+            url_for("config.config_page", saved="card-policy-reset") + "#card-policy"
+        )
+    try:
+        card_policy_store.save_policy(_form_card_policy_payload())
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    return redirect(
+        url_for("config.config_page", saved="card-policy") + "#card-policy"
+    )
 
 
 @config_bp.route("/mcp-status")

@@ -432,7 +432,8 @@ These are not tied to a single tool but used by several.
 | `mtg/shared.py` | 127 | `get_db()`, `db_path()`, `color_identity_subset()`, `card_image`, `render_mana()`, `pagination_url()`, `DECKS_DIR`/`TEMPLATES_DIR` constants | All blueprints, MCP server |
 | `mtg/card_query.py` | — | `build_search_query()`, `run_search()`, `search_cards()`, `empty_search_result()` | Search route, future JSON API/MCP |
 | `mtg/roles.py` | — | `classify_roles()` — multi-role taxonomy, evidence, primary bucket | Deck Builder, deck analysis, bracket |
-| `mtg/bracket.py` / `mtg/bracket_rules.py` | — | `estimate_bracket()` — advisory signals, salt, target fit | Deck Builder, deck analysis |
+| `mtg/bracket.py` / `mtg/bracket_rules.py` | — | `estimate_bracket()` — advisory signals, salt, target fit; Dec 2026 bracket rules and Game Changer categories | Deck Builder, deck analysis |
+| `mtg/card_policy.py` | — | Administrator-editable Commander banned list and Game Changer categories (`config_data/card_policy.json`) | Config, search, decks, brackets, MCP |
 | `mtg/deck_rules.py` | — | `validate_deck()` — count, singleton, color identity, legality | Deck Builder, deck analysis |
 | `mtg/deck_stats.py` | — | `analyze_deck()`, `deck_fingerprint()` — curve, roles, gaps, health | Deck Builder, Deck Doctor |
 | `mtg/deck_enrich.py` | — | `lookup_card()`, `enrich_deck()` — saved deck → DB-backed cards | Deck analysis, Deck Doctor |

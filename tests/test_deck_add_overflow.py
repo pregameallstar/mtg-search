@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 
 import pytest
@@ -246,3 +247,53 @@ def test_save_strips_stale_commander_copy_from_main(client):
         if d["name"] == "Legacy Commander Deck"
     )
     assert [c["name"] for c in deck["cards"]] == ["Sol Ring"]
+
+
+# --------------------------------------------------------------------------- #
+# Saved deck Game Changer annotations
+# --------------------------------------------------------------------------- #
+
+def test_saved_deck_list_annotates_game_changers_without_changing_hash(
+    client, tmp_path
+):
+    cards = [
+        {"uuid": "gc-1", "name": "Rhystic Study", "quantity": 1},
+        {"uuid": "gc-2", "name": "Ancient Tomb", "quantity": 1},
+        {"uuid": "gc-3", "name": "Sol Ring", "quantity": 1},
+    ]
+    response = _save_deck(client, "GC Deck", cards=cards)
+    assert response.status_code == 200
+    saved_hash = response.get_json()["hash"]
+
+    listed = next(
+        d for d in client.get("/api/deck/list").get_json()
+        if d["name"] == "GC Deck"
+    )
+    assert listed["_contentHash"] == saved_hash
+    by_name = {card["name"]: card for card in listed["cards"]}
+    assert by_name["Rhystic Study"]["isGameChanger"] is True
+    assert by_name["Rhystic Study"]["gameChangerCategory"] == "Resource Advantage"
+    assert by_name["Rhystic Study"]["gameChangerCategories"] == ["Resource Advantage"]
+    assert by_name["Ancient Tomb"]["gameChangerCategories"] == ["Permanent Fast Mana"]
+    assert by_name["Sol Ring"]["isGameChanger"] is False
+    assert by_name["Sol Ring"]["gameChangerCategories"] == []
+
+    # Derived annotations are in-memory only and never written back to disk.
+    disk = json.loads((tmp_path / "decks" / "GC_Deck.json").read_text())
+    assert all("isGameChanger" not in card for card in disk["cards"])
+
+
+def test_card_lookup_responses_include_game_changer_metadata(client):
+    lookup = client.post("/api/deck/card-lookup", json={
+        "setCode": "PCY", "number": "45",
+    })
+    assert lookup.status_code == 200
+    payload = lookup.get_json()
+    assert payload["isGameChanger"] is True
+    assert payload["gameChangerCategories"] == ["Resource Advantage"]
+
+    by_name = client.post("/api/deck/lookup-by-name", json={"name": "Sol Ring"})
+    assert by_name.status_code == 200
+    payload = by_name.get_json()
+    assert payload["isGameChanger"] is False
+    assert payload["gameChangerCategories"] == []

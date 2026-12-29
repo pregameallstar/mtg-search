@@ -26,7 +26,7 @@
         {% for role in role_info.roles %}
         <span class="card-role-chip" title="{{ role_info.evidence | selectattr('role', 'equalto', role) | map(attribute='reason') | join('; ') }}">{{ role }}</span>
         {% endfor %}
-        {% if card['isGameChanger'] %}<span class="card-role-chip card-role-gamechanger">Game Changer</span>{% endif %}
+        {% if card['isGameChanger'] %}<span class="card-role-chip card-role-gamechanger">Game Changer{% set gc_cats = card.get('gameChangerCategories') or card.get('gameChangerCategory') %}{% if gc_cats %} · {{ gc_cats | join(' · ') if gc_cats is not string else gc_cats }}{% endif %}</span>{% endif %}
         {% if card['edhrecSaltiness'] %}<span class="card-role-chip" title="EDHREC salt score">Salt {{ '%.2f' | format(card['edhrecSaltiness']) }}</span>{% endif %}
     </div>
     {% endif %}

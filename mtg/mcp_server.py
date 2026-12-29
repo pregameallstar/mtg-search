@@ -25,6 +25,12 @@ from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
 
 from mtg import rules_store
+from mtg.bracket_rules import (
+    game_changer_categories,
+    game_changer_category,
+    is_game_changer,
+)
+from mtg.card_policy import override_commander_legality
 from mtg.mcp_compact import (
     DEFAULT_SEARCH_FIELDS,
     dump_compact,
@@ -434,7 +440,8 @@ def _has_structured_filters(args: dict) -> bool:
     """True when search_cards has an explicit filter besides free-text ``q``."""
     keys = (
         "name", "oracle", "type_line", "ci", "rarity", "format", "set",
-        "game_changer", "edhrec_max", "salt_max", "mv", "role",
+        "game_changer", "game_changer_category", "edhrec_max", "salt_max",
+        "mv", "role",
     )
     return any(args.get(key) not in (None, "", [], False) for key in keys)
 
@@ -1401,6 +1408,7 @@ def search_cards(
     rarity: str = "",
     format: str = "",
     game_changer: bool = False,
+    game_changer_category: str = "",
     edhrec_max: int = 0,
     salt_max: float = 0,
     sort: str = "edhrec",
@@ -1453,6 +1461,9 @@ def search_cards(
         rarity: comma-separated rarities, e.g. "rare,mythic".
         format: format legality key, e.g. "commander", "modern".
         game_changer: restrict to Game Changer cards.
+        game_changer_category: restrict to a WotC Game Changer category:
+              Disruption, Tutors, Resource Advantage, Permanent Fast Mana,
+              or Combo Pieces. Overlapping cards appear in both categories.
         edhrec_max: maximum EDHREC rank (lower is more popular).
         salt_max: maximum EDHREC salt score.
         sort: name / mv / edhrec / salt / newest / rarity.
@@ -1519,6 +1530,8 @@ def search_cards(
         args["mv_op"] = "<="
     if game_changer:
         args["game_changer"] = "1"
+    if game_changer_category:
+        args["game_changer_category"] = game_changer_category.strip()
     if edhrec_max:
         args["edhrec_max"] = str(edhrec_max)
     if salt_max:
@@ -2249,8 +2262,15 @@ def get_card(name: str) -> dict:
         # a historical set-code list, not available printings; do not expose it
         # as if the app could serve those printings.
         card_dict.pop("printings", None)
+        card_dict["isGameChanger"] = is_game_changer(card_dict)
+        card_dict["gameChangerCategory"] = game_changer_category(card_dict)
+        card_dict["gameChangerCategories"] = list(game_changer_categories(card_dict))
         card_dict["rulings"] = [dict(r) for r in rulings]
         card_dict["legalities"] = dict(legalities) if legalities else {}
+        if card_dict["legalities"]:
+            card_dict["legalities"]["commander"] = override_commander_legality(
+                card_dict.get("name"), card_dict["legalities"].get("commander")
+            )
 
         return card_dict
     finally:
@@ -2603,8 +2623,11 @@ def _compact_bracket(bracket):
     signals = bracket.get("signals") if isinstance(bracket.get("signals"), list) else []
     out = {
         "estimate": bracket.get("estimate"),
+        "name": bracket.get("name") or bracket.get("bracket_name"),
         "range": bracket.get("range"),
         "confidence": bracket.get("confidence"),
+        "gameChangerCategories": bracket.get("gameChangerCategories"),
+        "extraTurnIntent": bracket.get("extraTurnIntent"),
         "salt": {"average": salt.get("average"), "score": salt.get("score")},
         "signals": {
             str(signal.get("key")): signal.get("count")

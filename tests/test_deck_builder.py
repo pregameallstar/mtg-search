@@ -123,6 +123,8 @@ _EXPOSE_JS = """    // ── test harness: expose pure logic (closure-aware) �
         compareColorGroups: compareColorGroups,
         renderCardTagSummary: renderCardTagSummary,
         renderCardRow: renderCardRow,
+        gameChangerBadgeHtml: gameChangerBadgeHtml,
+        isGameChangerCard: isGameChangerCard,
         sortCardsForDisplay: sortCardsForDisplay,
         shouldShowQuantityWarning: shouldShowQuantityWarning,
         isOffColorCard: isOffColorCard,
@@ -1067,6 +1069,30 @@ def test_deck_removalMark_survives_toExport_roundtrip(js):
 def test_renderCardRow_marks_replacement_candidate(js):
     r = js.run("__exposed.renderCardRow(%s)" % js_card(card(uuid="u1", markedForRemoval=True)))
     assert "marked-for-removal" in r
+
+
+def test_renderCardRow_labels_game_changer(js):
+    r = js.run("__exposed.renderCardRow(%s)" % js_card(card(
+        uuid="u1", name="Rhystic Study", isGameChanger=True,
+        gameChangerCategories=["Resource Advantage"])))
+    assert "card-gamechanger-badge" in r
+    assert ">Game Changer<" in r
+    assert "Resource Advantage" in r
+
+
+def test_renderCardRow_omits_game_changer_badge_for_regular_card(js):
+    r = js.run("__exposed.renderCardRow(%s)" % js_card(card(
+        uuid="u1", name="Sol Ring", isGameChanger=False,
+        gameChangerCategories=[])))
+    assert "card-gamechanger-badge" not in r
+    assert ">Game Changer<" not in r
+
+
+def test_isGameChangerCard_accepts_string_and_category_fallbacks(js):
+    assert js.run("__exposed.isGameChangerCard({isGameChanger: '1'})") is True
+    assert js.run("__exposed.isGameChangerCard({isGameChanger: 'true'})") is True
+    assert js.run("__exposed.isGameChangerCard({gameChangerCategories: ['Tutors']})") is True
+    assert js.run("__exposed.isGameChangerCard({isGameChanger: false, gameChangerCategories: []})") is False
 
 
 def test_removalReportData_groups_cuts_and_same_type_replacements(js):

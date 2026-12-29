@@ -50,7 +50,7 @@ names frequently contain commas; `themes` accepts commas.
 | `win_plans` | string[] | Declaring a non-`alt_win` plan suppresses the explicit `Win Condition` gap and credits the win-condition health component. `alt_win` keeps the explicit gap. |
 | `commander_role` | string | One of `engine`, `enabler`, `combo`, `wincon`, `support`, `none`. Feeds the Power Profile's resilience axis; required for a complete profile. |
 | `plan_cards` | string[] | The engine/payoff cards that execute the declared plan, not only the final finishers. Lets the turn goldfish measure when the plan becomes castable. Optional but recommended. |
-| `constraints` | role → int | Hard maximum counts. Core roles lower the role target; cap-only roles (`Extra Turns`, `Mass Land Denial`) flag surplus without creating a "needs more" gap. |
+| `constraints` | role → int | Hard maximum counts. Core roles lower the role target; cap-only roles (`Extra Turns`, `Mass Land Denial`) flag surplus without creating a "needs more" gap. `Fast Mana` is a supported hard-limit role. |
 | `must_keep` | string[] | Excluded from the deterministic cut shortlist and rejected by validation; also sent to the LLM and verifier. |
 | `avoid` | string[] | Excluded from candidate adds and rejected by validation; also sent to the LLM and verifier. |
 | `notes` | string | Free-form context for the LLM/verifier. Explicit numeric caps in notes are parsed as before and merged with `constraints` (tightest wins). |

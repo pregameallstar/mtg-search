@@ -11,6 +11,7 @@ import json
 import re
 from typing import Any, Callable, Mapping
 
+from mtg.card_policy import override_commander_legality
 from mtg.shared import color_identity_subset
 
 BASIC_LAND_NAMES = {"Plains", "Island", "Swamp", "Mountain", "Forest", "Wastes"}
@@ -94,8 +95,10 @@ def _partnerish(card: Mapping[str, Any]) -> bool:
 def _legality(card: Mapping[str, Any]) -> str:
     legalities = card.get("legalities")
     if isinstance(legalities, Mapping):
-        return str(legalities.get("commander") or "")
-    return str(card.get("commanderLegality") or "")
+        status = str(legalities.get("commander") or "")
+    else:
+        status = str(card.get("commanderLegality") or "")
+    return override_commander_legality(card.get("name"), status)
 
 
 def validate_deck(

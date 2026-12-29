@@ -413,7 +413,7 @@ mtg/                # Application package
 ├── card_query.py    #  Canonical search query builder (SQL, no Flask)
 ├── roles.py         #  Shared role taxonomy/classifier with evidence
 ├── bracket.py       #  Advisory bracket/salt signal estimator
-├── bracket_rules.py #  Provisional bracket thresholds + fast-mana list
+├── bracket_rules.py #  Dec 2026 bracket rules + Game Changer categories/lists
 ├── deck_rules.py    #  Commander count/singleton/color-identity rules
 ├── deck_stats.py    #  Deterministic deck audit + health score
 ├── deck_versions.py #  Deck snapshots, version listing, deck comparison

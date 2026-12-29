@@ -75,3 +75,7 @@ searxng/*
 rules.sqlite
 rules.sqlite.bak
 rules.sqlite-journal
+
+# Administrator-managed Commander card policy (banned list + Game Changers)
+config_data/*
+!config_data/.gitkeep

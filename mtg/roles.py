@@ -13,7 +13,7 @@ from __future__ import annotations
 import re
 from typing import Any, Iterable, Mapping
 
-from mtg.bracket_rules import FAST_MANA_NAMES
+from mtg.bracket_rules import FAST_MANA_NAMES, permanent_fast_mana_names
 
 ROLES_VERSION = 1
 
@@ -79,6 +79,7 @@ TAG_ALIASES = {
     "extra turns": "Extra Turns",
     "mass land denial": "Mass Land Denial",
     "fast mana": "Fast Mana",
+    "permanent fast mana": "Fast Mana",
 }
 
 # Tags that are also legacy guideline categories. These force the primary bucket.
@@ -262,7 +263,7 @@ def _classify(card: Mapping[str, Any]) -> list[dict[str, str]]:
         _add(evidence, "Mass Land Denial", "denies opponents' lands", "medium")
 
     name = str(card.get("name") or "")
-    if name in FAST_MANA_NAMES:
+    if name in FAST_MANA_NAMES or name in permanent_fast_mana_names():
         _add(evidence, "Fast Mana", "curated fast-mana list", "medium")
 
     if _has(r"you win the game|target player loses the game|each opponent loses the game", clean):

@@ -108,6 +108,118 @@
         </div>
     </div>
 
+    {% if saved_section == 'card-policy' %}
+    <div class="eval-notice" style="border-color:#2d5a2d; background:#142814; margin-bottom:1rem;">
+        ✓ Commander card policy saved.
+    </div>
+    {% elif saved_section == 'card-policy-reset' %}
+    <div class="eval-notice" style="border-color:#2d5a2d; background:#142814; margin-bottom:1rem;">
+        ✓ Commander card policy reset to built-in defaults.
+    </div>
+    {% endif %}
+
+    <div class="eval-config" id="card-policy" style="margin-top: 1.5rem;">
+        <h2 class="eval-config-heading">Commander Banned List &amp; Game Changers</h2>
+        <div style="padding: 1rem;">
+            <p style="margin:0 0 0.5rem 0; color:var(--text-dim); font-size:0.85rem;">
+                Administrator-maintained card lists. Changes are saved to
+                <code>config_data/card_policy.json</code> and immediately affect deck
+                legality, search, brackets, Deck Doctor, and MCP tools.
+            </p>
+            <p class="eval-config-hint" style="display:block; margin-bottom:0.75rem;">
+                Source: <strong>{{ 'Custom policy' if card_policy.source == 'custom' else 'Built-in defaults' }}</strong>
+                {% if card_policy.updatedAt %} · updated {{ card_policy.updatedAt }}{% endif %}
+                · Banned list currently: <strong>{{ 'custom' if card_policy.bannedSource == 'custom' else 'database' }}</strong>
+                · {{ card_policy.gameChangers | length }} Game Changer(s) across {{ card_policy.gameChangerCategories | length }} categor{{ 'y' if card_policy.gameChangerCategories | length == 1 else 'ies' }}.
+            </p>
+            {% if card_policy.error %}
+            <div class="eval-notice" style="border-color:#8a2d2d; background:#2a1414; margin-bottom:0.75rem;">
+                ⚠ {{ card_policy.error }}
+            </div>
+            {% endif %}
+
+            <form method="post" action="{{ url_for('config.card_policy_page') }}" id="card-policy-form">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="save_card_policy" value="1">
+
+                <h3 style="margin:0 0 0.35rem 0; font-size:0.95rem;">Commander Banned List</h3>
+                <p class="eval-config-hint" style="display:block; margin:0 0 0.35rem 0;">
+                    One card name per line. Saving makes this list authoritative over the
+                    database Commander legality: added names are banned, and database bans
+                    removed from this list become legal. Cards marked “Not Legal” (for
+                    example un-set cards) remain not legal.
+                </p>
+                <textarea name="banned_cards" rows="12"
+                          style="width:100%; box-sizing:border-box; font-family:monospace;"
+                          placeholder="One banned card name per line">{{ card_policy.banned | join('\n') }}</textarea>
+
+                <h3 style="margin:1.25rem 0 0.35rem 0; font-size:0.95rem;">Game Changer Categories</h3>
+                <p class="eval-config-hint" style="display:block; margin:0 0 0.5rem 0;">
+                    Each category lists its Game Changer cards, one per line. Cards may
+                    appear in multiple categories. The <strong>Permanent Fast Mana</strong>
+                    category drives the Bracket 3/4 fast-mana limits; new categories are
+                    available in bracket reports, card details, and search filters.
+                </p>
+                <div id="gc-category-list">
+                    {% for category, cards in card_policy.gameChangerCategories.items() %}
+                    <div class="gc-category-row" style="border:1px solid var(--border); border-radius:6px; padding:0.65rem; margin-bottom:0.65rem;">
+                        <div style="display:flex; gap:0.5rem; align-items:center; margin-bottom:0.4rem;">
+                            <input type="text" name="gc_category_name" value="{{ category }}"
+                                   placeholder="Category name" style="flex:1;">
+                            <button type="button" class="eval-test-btn gc-remove-category">Remove category</button>
+                        </div>
+                        <textarea name="gc_category_cards" rows="5"
+                                  style="width:100%; box-sizing:border-box; font-family:monospace;"
+                                  placeholder="One card name per line">{{ cards | join('\n') }}</textarea>
+                    </div>
+                    {% endfor %}
+                </div>
+                <button type="button" id="gc-add-category" class="eval-test-btn" style="margin-top:0.25rem;">+ Add Category</button>
+                <div style="margin-top:1rem;">
+                    <button type="submit" class="eval-config-save" style="margin-left:0;">Save Card Lists</button>
+                </div>
+            </form>
+
+            <form method="post" action="{{ url_for('config.card_policy_page') }}" style="margin-top:0.75rem;">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="reset_card_policy" value="1">
+                <button type="submit" class="eval-test-btn">Reset to Built-in Defaults</button>
+                <span class="eval-config-hint">Removes the custom policy file and restores the built-in Game Changer list and database Commander bans.</span>
+            </form>
+        </div>
+    </div>
+
+    <template id="gc-category-template">
+        <div class="gc-category-row" style="border:1px solid var(--border); border-radius:6px; padding:0.65rem; margin-bottom:0.65rem;">
+            <div style="display:flex; gap:0.5rem; align-items:center; margin-bottom:0.4rem;">
+                <input type="text" name="gc_category_name" value=""
+                       placeholder="Category name" style="flex:1;">
+                <button type="button" class="eval-test-btn gc-remove-category">Remove category</button>
+            </div>
+            <textarea name="gc_category_cards" rows="5"
+                      style="width:100%; box-sizing:border-box; font-family:monospace;"
+                      placeholder="One card name per line"></textarea>
+        </div>
+    </template>
+
+    <script>
+    (function() {
+        var list = document.getElementById('gc-category-list');
+        var addBtn = document.getElementById('gc-add-category');
+        var template = document.getElementById('gc-category-template');
+        if (!list || !addBtn || !template) return;
+        addBtn.addEventListener('click', function() {
+            list.appendChild(template.content.cloneNode(true));
+        });
+        list.addEventListener('click', function(event) {
+            var btn = event.target.closest ? event.target.closest('.gc-remove-category') : null;
+            if (!btn) return;
+            var row = btn.closest('.gc-category-row');
+            if (row) row.remove();
+        });
+    })();
+    </script>
+
     <script>
     window._mtgCsrf = {{ csrf_token() | tojson }};
     (function() {

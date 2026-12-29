@@ -27,6 +27,11 @@ from mtg.deck_brief import (
 )
 from mtg.deep_dive import saved_report_summary
 from mtg.deck_stats import DEFAULT_ROLE_TARGETS
+from mtg.bracket_rules import (
+    game_changer_categories,
+    game_changer_category,
+    is_game_changer,
+)
 from mtg.images import is_scryfall_id
 from mtg.roles import ROLES_VERSION, classify_roles
 from mtg.storage import (
@@ -314,6 +319,47 @@ def api_deck_goldfish_save():
         return jsonify({"error": str(exc)}), 500
 
 
+def _game_changer_fields(card):
+    """Current policy Game Changer metadata for a card mapping or DB row."""
+    data = card if isinstance(card, dict) else dict(card)
+    return {
+        "isGameChanger": is_game_changer(data),
+        "gameChangerCategory": game_changer_category(data),
+        "gameChangerCategories": list(game_changer_categories(data)),
+    }
+
+
+def _annotate_card_game_changer(card):
+    if isinstance(card, dict):
+        card.update(_game_changer_fields(card))
+
+
+def _annotate_deck_game_changers(deck):
+    """Annotate saved-deck cards in memory using the current card policy.
+
+    Saved deck files store a compact card shape and may predate the current
+    Game Changer list, so status is resolved at read time instead of persisted.
+    """
+    if not isinstance(deck, dict):
+        return deck
+    _annotate_card_game_changer(deck.get("commander"))
+    for card in deck.get("cards") or []:
+        _annotate_card_game_changer(card)
+    sections = deck.get("sections")
+    if isinstance(sections, dict):
+        for cards in sections.values():
+            if isinstance(cards, list):
+                for card in cards:
+                    _annotate_card_game_changer(card)
+    outline = deck.get("outline")
+    if isinstance(outline, list):
+        for section in outline:
+            if isinstance(section, dict):
+                for card in section.get("cards") or []:
+                    _annotate_card_game_changer(card)
+    return deck
+
+
 @decks_bp.route("/api/deck/list", methods=["GET"])
 def api_deck_list():
     """List all saved decks."""
@@ -321,7 +367,10 @@ def api_deck_list():
     for deck in decks:
         # In-memory annotation only; never written back to the deck file. The
         # builder echoes this as baseHash on save for optimistic concurrency.
+        # Hash before adding derived Game Changer fields so they do not change
+        # the optimistic-concurrency token.
         deck["_contentHash"] = deck_save_hash(deck)
+        _annotate_deck_game_changers(deck)
     return jsonify(decks)
 
 
@@ -626,6 +675,7 @@ def deck_card_lookup():
         "imageUrl": card_image(card["scryfallId"]),
         "isLegendary": "Legendary" in (card["type"] or ""),
         "isCreature": "Creature" in (card["type"] or ""),
+        **_game_changer_fields(card),
     })
 
 
@@ -867,6 +917,7 @@ def deck_lookup_by_name():
         "imageUrl": card_image(card["scryfallId"]),
         "isLegendary": "Legendary" in (card["type"] or ""),
         "isCreature": "Creature" in (card["type"] or ""),
+        **_game_changer_fields(card),
     })
 
 

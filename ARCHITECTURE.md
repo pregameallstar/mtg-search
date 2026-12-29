@@ -62,7 +62,8 @@ mtg/
   card_query.py         canonical search args → SQL builder/runner (pure, no Flask)
   roles.py              shared role taxonomy/classifier with evidence (pure)
   bracket.py            advisory bracket/salt estimator (pure)
-  bracket_rules.py      provisional bracket thresholds + fast-mana list
+  bracket_rules.py      official Dec 2026 bracket rules, Game Changer categories/lists
+  card_policy.py        administrator-editable Commander banned list + Game Changer categories
   deck_rules.py         Commander count/singleton/color-identity rules (pure)
   deck_stats.py         deterministic deck audit + health score (pure)
   deck_enrich.py        saved-deck card → current DB row enrichment
@@ -506,7 +507,8 @@ These are where changes in one tool silently break another:
 | `shared.py` | `db_path()` (handles Docker bind-mount-dir case), `get_db()` (query_only), `color_identity_subset()`, `card_image`/`render_mana`/`pagination_url`, all `*_DIR`/`*_PATH` constants, `sanitize_filename()`, `_latest_printing()`, `_load_card()`, `_other_faces()`, `_list_json_files()`, `_db_ready()`, `VALID_FORMATS` | everything |
 | `card_query.py` | `build_search_query()`, `run_search()`, `search_cards()`, `empty_search_result()` — canonical SQL builder for the search route and future JSON API/MCP | search, future API/MCP |
 | `roles.py` | `classify_roles()` — one card, multiple roles, primary bucket, evidence; `ROLES_VERSION` | Deck Builder, deck analysis, bracket |
-| `bracket.py` / `bracket_rules.py` | `estimate_bracket()` — Game Changer, MLD, extra turns, tutors, fast mana, salt; provisional thresholds | deck analysis |
+| `bracket.py` / `bracket_rules.py` | `estimate_bracket()` — Game Changer categories, Permanent Fast Mana, MLD, extra-turn intent, combos, tutors, fast mana, salt; Dec 2026 bracket thresholds | deck analysis |
+| `card_policy.py` | `save_policy()` / `reset_policy()` / `policy_for_display()` — administrator-editable banned list and Game Changer categories (`config_data/card_policy.json`) | config, search, decks, brackets, MCP |
 | `deck_rules.py` | `validate_deck()` — 100 count, singleton, color identity, legality | deck analysis, future validation |
 | `deck_stats.py` | `analyze_deck()` — curve, roles, gaps, health, bracket; `deck_fingerprint()` | deck analysis, Deck Doctor |
 | `deck_enrich.py` | `lookup_card()` / `enrich_deck()` — merge saved-deck rows with current DB data | deck analysis, Deck Doctor |

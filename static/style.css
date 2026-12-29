@@ -2718,6 +2718,26 @@ main:has(.deck-builder-page) {
     color: var(--text);
 }
 
+.card-gamechanger-badge {
+    flex-shrink: 0;
+    display: inline-block;
+    padding: 0.05rem 0.4rem;
+    border: 1px solid rgba(240, 180, 41, 0.55);
+    border-radius: 999px;
+    background: rgba(240, 180, 41, 0.1);
+    color: #f0b429;
+    font-size: 0.62rem;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    line-height: 1.5;
+    white-space: nowrap;
+}
+
+.commander-card-name .card-gamechanger-badge {
+    margin-left: 0.45rem;
+    vertical-align: middle;
+}
+
 .card-mana-cost {
     flex-shrink: 0;
     display: flex;
