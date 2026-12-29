@@ -7,11 +7,12 @@ Takes db_path as argument rather than reaching for a global DATABASE.
 import re
 import math
 import sqlite3
+from typing import Any, Iterable, Mapping
 
 # --- Public API ---
 
 
-def similarity_label(score, best_score=None):
+def similarity_label(score: float, best_score: float | None = None) -> str:
     """Rank-based label: score relative to the best match for this card.
 
     Without best_score, uses absolute thresholds (legacy fallback).
@@ -84,12 +85,12 @@ _WUBRG_ORDER = {c: i for i, c in enumerate("WUBRG")}
 
 # --- IDF cache (module-level) ---
 
-_idf_cache = None
+_idf_cache: dict[str, float] | None = None
 _idf_card_count = 0
 _idf_version = 0  # bump when extract_terms changes to force cache rebuild
 
 
-def get_idf(db_path):
+def get_idf(db_path: str) -> dict[str, float]:
     """Return {term: log(total_docs / doc_freq)} for all oracle terms.
 
     Computed once per server lifetime; rebuilt if card count drifts or
@@ -124,7 +125,7 @@ def get_idf(db_path):
     return _idf_cache
 
 
-def extract_terms(text, mtg_filter=False):
+def extract_terms(text: str | None, mtg_filter: bool = False) -> set[str]:
     """Tokenize oracle text into significant lowercase terms.
 
     Strips reminder text and keyword-ability labels, filters stop words
@@ -169,12 +170,12 @@ def extract_terms(text, mtg_filter=False):
     return terms
 
 
-def split_csv(raw):
+def split_csv(raw: str | None) -> set[str]:
     """Split comma-separated string into lowercased set."""
     return {t.strip().lower() for t in (raw or "").split(",") if t.strip()}
 
 
-def gate(key, mismatch, factors):
+def gate(key: str, mismatch: float, factors: Mapping[str, Any]) -> float:
     """1 / (1 + w * strictness * mismatch).
 
     Perfect match (mismatch=0) → gate=1.0. No penalty."""
@@ -185,7 +186,9 @@ def gate(key, mismatch, factors):
     return 1.0 / (1.0 + w * s * mismatch)
 
 
-def score_similarity(base, candidate, factors, idf, mtg_filter=False):
+def score_similarity(base: Mapping[str, Any], candidate: Mapping[str, Any],
+                     factors: Mapping[str, Any], idf: Mapping[str, float],
+                     mtg_filter: bool = False) -> float:
     """Compute similarity score with multiplicative gating via geometric mean.
 
     Oracle text overlap is the base signal (IDF-weighted, [0,1]).
@@ -290,11 +293,11 @@ def score_similarity(base, candidate, factors, idf, mtg_filter=False):
 # --- Utility helpers ---
 
 
-def wubrg_sort(chars):
+def wubrg_sort(chars: Iterable[str]) -> list[str]:
     """Sort color chars in canonical WUBRG order."""
     return sorted(chars, key=lambda c: _WUBRG_ORDER.get(c, 99))
 
 
-def normalize_dash(s):
+def normalize_dash(s: str) -> str:
     """Replace Unicode dashes with ASCII hyphen. MTGJSON uses U+2014 em-dash in types."""
     return s.replace('—', '-').replace('–', '-').replace('―', '-')
