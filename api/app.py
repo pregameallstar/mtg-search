@@ -15,6 +15,13 @@ Endpoints
     Card search via :mod:`mtg.card_query`; query parameters (including
     repeated ones such as ``?rarity=mythic&rarity=uncommon``) are passed
     through unchanged. 503 when the card database file is missing.
+``POST /api/decks/{name}/cards``
+    Add a card (``{"uuid": ..., "section": optional}``) to the deck's main
+    list or a named section, with the 1.0 rules: commander refusal, the
+    Commander singleton, and overflow to the deck's ``overflowSection`` (or
+    the Maybeboard) when the main deck is full. Registered from
+    :mod:`api.decks`; 404 unknown deck or card, 409 rule refusals, 400 bad
+    body/section, 503 without a usable card database.
 """
 
 import os
@@ -24,6 +31,7 @@ from pathlib import Path
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
+from api.decks import register_deck_routes
 from mtg.card_query import search_cards
 
 from mtg.storage import (
@@ -123,6 +131,9 @@ def create_app(decks_dir, db_path=None):
     app = FastAPI(title="MTG Deck API")
     app.state.decks_dir = decks_dir
     app.state.db_path = db_path
+    # The deck-mutation routes (POST /api/decks/{name}/cards) live in
+    # api.decks so this module stays the read surface.
+    register_deck_routes(app)
 
     @app.get("/api/decks")
     def list_decks():
