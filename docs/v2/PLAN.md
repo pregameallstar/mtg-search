@@ -80,14 +80,8 @@ Each ends with something you can try or verify.
 
 While 2.0 is being built, limit 1.0 to bug fixes so the target stops moving.
 
-## Using this to test Foreman
-The cloud model writes a short specification and checks; the local model implements one small piece; the checks and you judge it. Ported modules are a good start. Large interface files are a poor one.
-
-**Proposed first task:** port `mtg/similarity.py` (about 300 lines, no internal imports) with type hints and the same behaviour. Check: the existing `tests/test_similarity.py` passes unchanged. It needs the new repository set up first and a test container image that includes pytest.
-
 ## Decisions (owner, 2026-12-29)
 1. Interface: React with TypeScript.
 2. Every current tool stays except Compare Decks.
 3. Reachable from other devices on the home network, with no password.
 4. A `v2` branch in this repository.
-5. First local-model task accepted.
